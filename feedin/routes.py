@@ -4893,8 +4893,11 @@ def gerar_convite():
 
     try:
         # 2. Verificação de Exclusividade / Validação de Reenvio
-        # Busca pelo padrão E.164; se houver registro legado sem DDI 55, também considera
-        numero_sem_ddi = numero_destino[2:] if numero_destino.startswith('55') and len(numero_destino) in (12, 13) else None
+        numero_sem_ddi = (
+            numero_destino[2:]
+            if numero_destino.startswith('55') and len(numero_destino) in (12, 13)
+            else None
+        )
 
         convite_existente = Convite.query.filter_by(
             whatsapp_destino=numero_destino
@@ -4929,19 +4932,22 @@ def gerar_convite():
             database.session.add(novo_convite)
             database.session.commit()
 
-        # 3. Link de cadastro + mensagem com o card temático
+        # 3. Links do card e de cadastro
+        info_arte = ARTES_CONVITE_CORE[arte_key]
+        link_imagem = url_for('static', filename=info_arte['imagem'], _external=True)
         link_registro = url_for(
             'processar_convite_unificado',
             id_padrinho=current_user.id,
             arte=arte_key,
             _external=True
         )
-        info_arte = ARTES_CONVITE_CORE[arte_key]
 
         texto_base = (
             f"Olá {nome_amigo}! Estou no Core do FeedIn em Piracicaba "
-            f"{info_arte['chamada']} (Card: {info_arte['titulo']}).\n\n"
-            f"Crie seu perfil para fazermos parte da rede e, se curtir, passe adiante para sua turma: "
+            f"{info_arte['chamada']}.\n\n"
+            f"Imagem do que nos une:\n"
+            f"{link_imagem}\n\n"
+            f"*Crie seu perfil para fazermos parte da rede*\n"
             f"{link_registro}"
         )
 
