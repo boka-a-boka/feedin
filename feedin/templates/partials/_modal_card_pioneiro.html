@@ -1,0 +1,453 @@
+<div class="modal fade" id="modalCardPioneiro" tabindex="-1" aria-labelledby="modalCardPioneiroLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header border-0 bg-light py-3">
+                <h6 class="modal-title fw-bold text-dark m-0" id="modalCardPioneiroLabel">
+                    <i class="bi bi-stars text-warning me-1"></i> Gerar Card do Pioneiro — FeedIn!
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+
+            <div class="modal-body p-3 p-md-4">
+                <div class="row g-4 align-items-center">
+
+                    {# COLUNA ESQUERDA: CONTROLES #}
+                    <div class="col-md-6">
+                        <label class="form-label small fw-bold text-secondary mb-2">1. Escolha a temática do card</label>
+                        <div class="d-grid gap-2 mb-3" id="pioneiro-temas-group">
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 active tema-card-btn" data-tema="cafeteria_encontro">
+                                ☕ Cafeteria & Encontro Cotidiano
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 tema-card-btn" data-tema="musica_cultura_danca">
+                                🎶 Música, Cultura & Dança
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 tema-card-btn" data-tema="tech_criacao_lazer">
+                                🎮 Tech, Eletrônicos & Fotografia
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 tema-card-btn" data-tema="esportes_movimento">
+                                ⚽ Esportes & Movimento
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 tema-card-btn" data-tema="mundo_pet">
+                                🐾 Universo Pet & Cuidados
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark text-start rounded-3 tema-card-btn" data-tema="essencial_respira">
+                                🌿 Essencial / Mural que Respira
+                            </button>
+                        </div>
+
+                        <label class="form-label small fw-bold text-secondary mb-2">2. Cor principal / de destaque</label>
+                        <div class="d-flex align-items-center gap-2 flex-wrap mb-3">
+                            <button type="button" class="btn p-0 rounded-circle border preset-cor-pioneiro" style="width:28px;height:28px;background:#b45309;" data-cor="#b45309" title="Terracota / Café"></button>
+                            <button type="button" class="btn p-0 rounded-circle border preset-cor-pioneiro" style="width:28px;height:28px;background:#0f766e;" data-cor="#0f766e" title="Verde Pet / Natureza"></button>
+                            <button type="button" class="btn p-0 rounded-circle border preset-cor-pioneiro" style="width:28px;height:28px;background:#1d4ed8;" data-cor="#1d4ed8" title="Azul Tech / Movimento"></button>
+                            <button type="button" class="btn p-0 rounded-circle border preset-cor-pioneiro" style="width:28px;height:28px;background:#be185d;" data-cor="#be185d" title="Cultura & Dança"></button>
+                            <button type="button" class="btn p-0 rounded-circle border preset-cor-pioneiro" style="width:28px;height:28px;background:#a87f32;" data-cor="#a87f32" title="Dourado Pioneiro"></button>
+                            <input type="color" id="inputCorCardPioneiro" value="#b45309" class="form-control form-control-color p-0 border-0 rounded-circle" style="width:32px;height:32px;cursor:pointer;" title="Escolher cor livre">
+                        </div>
+
+                        <label for="inputFotoCardPioneiro" class="form-label small fw-bold text-secondary mb-1">3. Foto do card (opcional — usa sua foto atual)</label>
+                        <input type="file" id="inputFotoCardPioneiro" accept="image/*" class="form-control form-control-sm rounded-3 mb-3">
+
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" id="btnBaixarCardPioneiro" class="btn btn-primary btn-sm rounded-pill px-3 fw-bold">
+                                <i class="bi bi-download me-1"></i> Baixar Card (9:16)
+                            </button>
+                            <button type="button" id="btnCompartilharCardPioneiro" class="btn btn-success btn-sm rounded-pill px-3 fw-bold">
+                                <i class="bi bi-share-fill me-1"></i> Compartilhar
+                            </button>
+                            <button type="button" id="btnCopiarLinkPioneiro" class="btn btn-outline-secondary btn-sm rounded-pill px-3 fw-bold">
+                                <i class="bi bi-link-45deg me-1"></i> Copiar Link
+                            </button>
+                        </div>
+                        <small id="feedbackCardPioneiro" class="text-success d-block mt-2 fw-semibold"></small>
+                    </div>
+
+                    {# COLUNA DIREITA: PREVIEW 9:16 #}
+                    <div class="col-md-6 text-center">
+                        <div class="mx-auto shadow rounded-4 overflow-hidden bg-light border" style="width: 240px; aspect-ratio: 9 / 16;">
+                            <canvas id="canvasCardPioneiro" width="1080" height="1920" style="width: 100%; height: 100%; display: block;"></canvas>
+                        </div>
+                        <small class="text-muted d-block mt-2" style="font-size: 0.72rem;">
+                            Formato ideal para Stories / Status • feedin.boka-a-boka.com.br
+                        </small>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function() {
+    const URL_LINK_PIONEIRO = "{{ link_convite or 'https://feedin.boka-a-boka.com.br' }}";
+    const NOME_EXIBICAO = {{ (user_alvo.perfil.nome_completo or user_alvo.username)|tojson }};
+    const ARROBA_USUARIO = "@{{ user_alvo.username }}";
+    const URL_FOTO_PADRAO = "{{ url_for('servir_foto_perfil', usuario_id=user_alvo.id) }}";
+
+    const TEMAS_PIONEIRO = {
+        cafeteria_encontro: {
+            tituloTema: "CAFETERIA & ENCONTRO",
+            subtema: "Rituais, conversas reais e cantinhos da cidade",
+            corPadrao: "#b45309",
+            fundoClaro: "#fffbf5",
+            bordaEstilo: "dupla_quente",
+            icone: "☕"
+        },
+        musica_cultura_danca: {
+            tituloTema: "MÚSICA, CULTURA & DANÇA",
+            subtema: "Ritmo, expressão e encontros que movem a cena local",
+            corPadrao: "#be185d",
+            fundoClaro: "#fdf4f8",
+            bordaEstilo: "pontilhada_vibrante",
+            icone: "🎶"
+        },
+        tech_criacao_lazer: {
+            tituloTema: "TECH, ELETRÔNICOS & FOTO",
+            subtema: "PC, notebook, smartphone, games, câmeras e som",
+            corPadrao: "#1d4ed8",
+            fundoClaro: "#f4f7ff",
+            bordaEstilo: "geom_moderna",
+            icone: "🎮"
+        },
+        esportes_movimento: {
+            tituloTema: "ESPORTES & MOVIMENTO",
+            subtema: "Futebol, vôlei, corrida, tênis de mesa e energia coletiva",
+            corPadrao: "#15803d",
+            fundoClaro: "#f3fbf6",
+            bordaEstilo: "faixa_esportiva",
+            icone: "⚽"
+        },
+        mundo_pet: {
+            tituloTema: "UNIVERSO PET & CUIDADOS",
+            subtema: "Companheiros do dia a dia, clínicas, passeios e afeto",
+            corPadrao: "#0f766e",
+            fundoClaro: "#f2fbfa",
+            bordaEstilo: "organica_suave",
+            icone: "🐾"
+        },
+        essencial_respira: {
+            tituloTema: "MURAL QUE RESPIRA",
+            subtema: "Menos ruído, mais presença e histórias da vida real",
+            corPadrao: "#475569",
+            fundoClaro: "#f8fafc",
+            bordaEstilo: "minimal_clean",
+            icone: "🌿"
+        }
+    };
+
+    let temaAtual = "cafeteria_encontro";
+    let corAtual = TEMAS_PIONEIRO[temaAtual].corPadrao;
+    let imgUsuario = new Image();
+    imgUsuario.crossOrigin = "anonymous";
+
+    function carregarImagem(src, callback) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => callback(img);
+        img.onerror = () => callback(null);
+        img.src = src;
+    }
+
+    function desenharDecoracaoTema(ctx, w, h, temaKey, cor) {
+        ctx.save();
+        ctx.globalAlpha = 0.08;
+        ctx.fillStyle = cor;
+        ctx.strokeStyle = cor;
+
+        if (temaKey === "tech_criacao_lazer") {
+            ctx.lineWidth = 6;
+            for (let x = 90; x < w; x += 220) {
+                for (let y = 140; y < h; y += 260) {
+                    ctx.strokeRect(x, y, 120, 80);
+                    ctx.beginPath();
+                    ctx.arc(x + 60, y + 40, 14, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+            }
+        } else if (temaKey === "esportes_movimento") {
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(0, 320);
+            ctx.lineTo(w, 160);
+            ctx.moveTo(0, h - 320);
+            ctx.lineTo(w, h - 160);
+            ctx.stroke();
+        } else if (temaKey === "mundo_pet") {
+            const pads = [[160, 260], [880, 420], [180, 1520], [860, 1640]];
+            pads.forEach(([px, py]) => {
+                ctx.beginPath();
+                ctx.arc(px, py, 34, 0, Math.PI * 2);
+                ctx.arc(px - 36, py - 42, 14, 0, Math.PI * 2);
+                ctx.arc(px, py - 54, 14, 0, Math.PI * 2);
+                ctx.arc(px + 36, py - 42, 14, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        } else {
+            ctx.beginPath();
+            ctx.arc(140, 240, 130, 0, Math.PI * 2);
+            ctx.arc(w - 130, h - 260, 170, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function desenharMolduraFoto(ctx, cx, cy, raio, cor, estilo) {
+        ctx.save();
+        if (estilo === "dupla_quente") {
+            ctx.lineWidth = 18;
+            ctx.strokeStyle = cor;
+            ctx.beginPath();
+            ctx.arc(cx, cy, raio + 14, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(cx, cy, raio + 28, 0, Math.PI * 2);
+            ctx.stroke();
+        } else if (estilo === "pontilhada_vibrante") {
+            ctx.setLineDash([22, 16]);
+            ctx.lineWidth = 14;
+            ctx.strokeStyle = cor;
+            ctx.beginPath();
+            ctx.arc(cx, cy, raio + 18, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        } else if (estilo === "geom_moderna") {
+            ctx.lineWidth = 12;
+            ctx.strokeStyle = cor;
+            ctx.strokeRect(cx - raio - 18, cy - raio - 18, (raio + 18) * 2, (raio + 18) * 2);
+        } else {
+            ctx.lineWidth = 14;
+            ctx.strokeStyle = cor;
+            ctx.beginPath();
+            ctx.arc(cx, cy, raio + 12, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function renderizarCardPioneiro() {
+        const canvas = document.getElementById("canvasCardPioneiro");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const w = canvas.width;
+        const h = canvas.height;
+        const cfg = TEMAS_PIONEIRO[temaAtual];
+
+        // Fundo base
+        ctx.fillStyle = cfg.fundoClaro;
+        ctx.fillRect(0, 0, w, h);
+
+        // Faixa superior com a cor escolhida
+        ctx.fillStyle = corAtual;
+        ctx.fillRect(0, 0, w, 250);
+
+        // Decoração temática
+        desenharDecoracaoTema(ctx, w, h, temaAtual, corAtual);
+
+        // Cabeçalho marca FeedIn
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 56px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("FeedIn!", w / 2, 115);
+
+        ctx.font = "600 26px sans-serif";
+        ctx.fillText("REDE SOCIAL DA VIDA REAL • PIRACICABA", w / 2, 168);
+
+        // Selo do tema escolhido
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 25px sans-serif";
+        ctx.fillText(`${cfg.icone} ${cfg.tituloTema}`, w / 2, 218);
+
+        // Foto circular do usuário
+        const cx = w / 2;
+        const cy = 540;
+        const raio = 205;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, raio, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+
+        if (imgUsuario && imgUsuario.complete && imgUsuario.naturalWidth > 0) {
+            const escala = Math.max((raio * 2) / imgUsuario.naturalWidth, (raio * 2) / imgUsuario.naturalHeight);
+            const dw = imgUsuario.naturalWidth * escala;
+            const dh = imgUsuario.naturalHeight * escala;
+            ctx.drawImage(imgUsuario, cx - dw / 2, cy - dh / 2, dw, dh);
+        } else {
+            ctx.fillStyle = corAtual;
+            ctx.fillRect(cx - raio, cy - raio, raio * 2, raio * 2);
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 90px sans-serif";
+            ctx.fillText((NOME_EXIBICAO || "F").charAt(0).toUpperCase(), cx, cy + 30);
+        }
+        ctx.restore();
+
+        desenharMolduraFoto(ctx, cx, cy, raio, corAtual, cfg.bordaEstilo);
+
+        // Selo Pioneiro
+        ctx.fillStyle = corAtual;
+        ctx.beginPath();
+        ctx.roundRect(w / 2 - 260, 780, 520, 66, 33);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 30px sans-serif";
+        ctx.fillText("SOU PIONEIRO(A) DO FEEDIN", w / 2, 824);
+
+        // Nome e mensagem
+        ctx.fillStyle = "#1e293b";
+        ctx.font = "bold 46px sans-serif";
+        ctx.fillText(NOME_EXIBICAO, w / 2, 925);
+
+        ctx.fillStyle = "#475569";
+        ctx.font = "600 28px sans-serif";
+        ctx.fillText(ARROBA_USUARIO, w / 2, 972);
+
+        ctx.fillStyle = "#1e293b";
+        ctx.font = "bold 36px sans-serif";
+        ctx.fillText("Estou entre os primeiros a fazer parte", w / 2, 1065);
+        ctx.fillText("da história do FeedIn na cidade.", w / 2, 1115);
+
+        ctx.fillStyle = "#475569";
+        ctx.font = "500 30px sans-serif";
+        ctx.fillText("Venha viver essa experiência desde o início,", w / 2, 1200);
+        ctx.fillText("registrar memórias reais e descobrir locais", w / 2, 1245);
+        ctx.fillText("por afinidade e contexto.", w / 2, 1290);
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "italic 25px sans-serif";
+        ctx.fillText(cfg.subtema, w / 2, 1365);
+
+        // Rodapé com link
+        ctx.fillStyle = corAtual;
+        ctx.beginPath();
+        ctx.roundRect(110, 1460, w - 220, 220, 32);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 28px sans-serif";
+        ctx.fillText("CRIE SEU PERFIL E FAÇA PARTE:", w / 2, 1530);
+
+        ctx.font = "bold 38px sans-serif";
+        ctx.fillText("feedin.boka-a-boka.com.br", w / 2, 1595);
+
+        ctx.font = "500 24px sans-serif";
+        ctx.fillText("Rede social da vida real • Sem rolagem vazia", w / 2, 1645);
+    }
+
+    function mostrarFeedback(msg) {
+        const el = document.getElementById("feedbackCardPioneiro");
+        if (el) el.textContent = msg;
+    }
+
+    document.addEventListener("DOMContentLoaded", function() {
+        carregarImagem(URL_FOTO_PADRAO, (img) => {
+            if (img) imgUsuario = img;
+            renderizarCardPioneiro();
+        });
+
+        document.querySelectorAll(".tema-card-btn").forEach(btn => {
+            btn.addEventListener("click", function() {
+                document.querySelectorAll(".tema-card-btn").forEach(b => b.classList.remove("active"));
+                this.classList.add("active");
+                temaAtual = this.getAttribute("data-tema");
+                corAtual = TEMAS_PIONEIRO[temaAtual].corPadrao;
+                const picker = document.getElementById("inputCorCardPioneiro");
+                if (picker) picker.value = corAtual;
+                renderizarCardPioneiro();
+            });
+        });
+
+        document.querySelectorAll(".preset-cor-pioneiro").forEach(btn => {
+            btn.addEventListener("click", function() {
+                corAtual = this.getAttribute("data-cor");
+                const picker = document.getElementById("inputCorCardPioneiro");
+                if (picker) picker.value = corAtual;
+                renderizarCardPioneiro();
+            });
+        });
+
+        const pickerCor = document.getElementById("inputCorCardPioneiro");
+        if (pickerCor) {
+            pickerCor.addEventListener("input", function() {
+                corAtual = this.value;
+                renderizarCardPioneiro();
+            });
+        }
+
+        const inputFoto = document.getElementById("inputFotoCardPioneiro");
+        if (inputFoto) {
+            inputFoto.addEventListener("change", function(e) {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = function(ev) {
+                    carregarImagem(ev.target.result, (img) => {
+                        if (img) {
+                            imgUsuario = img;
+                            renderizarCardPioneiro();
+                            mostrarFeedback("Foto atualizada no card!");
+                        }
+                    });
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        const btnBaixar = document.getElementById("btnBaixarCardPioneiro");
+        if (btnBaixar) {
+            btnBaixar.addEventListener("click", function() {
+                const canvas = document.getElementById("canvasCardPioneiro");
+                if (!canvas) return;
+                const link = document.createElement("a");
+                link.download = `feedin-pioneiro-${temaAtual}.png`;
+                link.href = canvas.toDataURL("image/png");
+                link.click();
+                mostrarFeedback("Card baixado! Agora é só postar nos Stories/Status.");
+            });
+        }
+
+        const btnCopiar = document.getElementById("btnCopiarLinkPioneiro");
+        if (btnCopiar) {
+            btnCopiar.addEventListener("click", function() {
+                navigator.clipboard?.writeText(URL_LINK_PIONEIRO);
+                mostrarFeedback(`Link copiado: ${URL_LINK_PIONEIRO}`);
+            });
+        }
+
+        const btnCompartilhar = document.getElementById("btnCompartilharCardPioneiro");
+        if (btnCompartilhar) {
+            btnCompartilhar.addEventListener("click", async function() {
+                const canvas = document.getElementById("canvasCardPioneiro");
+                if (!canvas) return;
+                canvas.toBlob(async function(blob) {
+                    try {
+                        const arquivo = new File([blob], `feedin-pioneiro-${temaAtual}.png`, { type: "image/png" });
+                        if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+                            await navigator.share({
+                                title: "Sou Pioneiro(a) do FeedIn!",
+                                text: `Estou entre os primeiros no FeedIn! Venha fazer parte: ${URL_LINK_PIONEIRO}`,
+                                files: [arquivo]
+                            });
+                        } else {
+                            navigator.clipboard?.writeText(URL_LINK_PIONEIRO);
+                            mostrarFeedback("Compartilhamento direto indisponível neste navegador — link copiado!");
+                        }
+                    } catch (err) {
+                        console.log(err);
+                    }
+                }, "image/png");
+            });
+        }
+
+        const modalEl = document.getElementById("modalCardPioneiro");
+        if (modalEl) {
+            modalEl.addEventListener("shown.bs.modal", renderizarCardPioneiro);
+        }
+    });
+})();
+</script>

@@ -77,7 +77,7 @@ from feedin.modules.auth.models import VinculoUsuarioEmpresa, ModVinculoModulo, 
 import feedin.utils as utils
 from feedin.utils import (
     salvar_imagem, processar_mudanca_nivel, obter_signo, validar_cpf_estrutura,
-    salvar_imagem_modulo,
+    salvar_imagem_modulo, sanitizar_whatsapp,
 )
 from feedin.tools.manutencao import CaixaFerramentasManutencao
 from feedin.modules.auth.models import ModCadastroCliente
@@ -4842,63 +4842,117 @@ def incrementar_uso_taxonomia(termo_id):
     database.session.commit()
 
 
+ARTES_CONVITE_CORE = {
+    "cafeteria": {
+        "titulo": "Cafeteria & Encontro",
+        "imagem": "img/convites/cafeteria.jpg",
+        "chamada": "para tomar um café, trocar ideia real e viver a cidade sem pressa",
+    },
+    "cultura": {
+        "titulo": "Música, Cultura & Dança",
+        "imagem": "img/convites/cultura.jpg",
+        "chamada": "para compartilhar rolês, cultura, música e encontros que marcam",
+    },
+    "tech": {
+        "titulo": "Tech, Eletrônicos & Foto",
+        "imagem": "img/convites/tech.jpg",
+        "chamada": "para conectar ideias, fotos, projetos e afinidades",
+    },
+    "esportes": {
+        "titulo": "Esportes & Movimento",
+        "imagem": "img/convites/esportes.jpg",
+        "chamada": "para reunir a turma do movimento, treinos e vida ativa",
+    },
+    "pet": {
+        "titulo": "Universo Pet",
+        "imagem": "img/convites/pet.jpg",
+        "chamada": "para reunir histórias, passeios e quem faz parte da nossa rotina pet",
+    },
+    "essencial": {
+        "titulo": "Essencial",
+        "imagem": "img/convites/essencial.jpg",
+        "chamada": "para construir uma rede da vida real, sem rolagem vazia",
+    },
+}
+
+
 @current_app.route('/gerar-convite', methods=['POST'])
 @login_required
 def gerar_convite():
-    # Captura os dados diretamente do request para unificar envio novo e reenvio da tabela
     whatsapp_raw = request.form.get('whatsapp')
-    nome_amigo = request.form.get('nome_convidado') or "Amigo(a)"
+    nome_amigo = (request.form.get('nome_convidado') or "Amigo(a)").strip()
+    arte_key = (request.form.get('arte_convite') or "essencial").strip().lower()
+    if arte_key not in ARTES_CONVITE_CORE:
+        arte_key = "essencial"
 
-    if not whatsapp_raw:
-        flash("Número do WhatsApp não fornecido.", "warning")
-        return redirect(url_for('dashboard', aba='configuracoes'))
+    # 1. Sanitização e padronização E.164 via utils.py
+    numero_destino = sanitizar_whatsapp(whatsapp_raw)
+    if not numero_destino:
+        flash("Informe um número de WhatsApp válido com DDD (ex: 19999999999).", "warning")
+        return redirect(url_for('dashboard', aba='conexoes', tab='pioneiro'))
 
     try:
-        # 1. Limpeza e padronização do número
-        numero_destino = re.sub(r'\D', '', whatsapp_raw)
-
         # 2. Verificação de Exclusividade / Validação de Reenvio
-        convite_existente = Convite.query.filter_by(whatsapp_destino=numero_destino).first()
+        # Busca pelo padrão E.164; se houver registro legado sem DDI 55, também considera
+        numero_sem_ddi = numero_destino[2:] if numero_destino.startswith('55') and len(numero_destino) in (12, 13) else None
+
+        convite_existente = Convite.query.filter_by(
+            whatsapp_destino=numero_destino
+        ).first()
+        if not convite_existente and numero_sem_ddi:
+            convite_existente = Convite.query.filter_by(
+                whatsapp_destino=numero_sem_ddi
+            ).first()
+            if convite_existente:
+                convite_existente.whatsapp_destino = numero_destino
 
         if convite_existente:
             if convite_existente.id_remetente == current_user.id:
-                # É um reenvio do próprio usuário. Apenas avisa e segue para o disparo
+                if convite_existente.status_onboarding:
+                    flash(f"{nome_amigo} já concluiu o cadastro no FeedIn!", "success")
+                    return redirect(url_for('dashboard', aba='conexoes', tab='pioneiro'))
+                if hasattr(convite_existente, 'arte_convite'):
+                    convite_existente.arte_convite = arte_key
+                    database.session.commit()
                 flash(f"Reenviando convite para {nome_amigo}!", "info")
             else:
-                # O número já foi convidado por outra pessoa no sistema
                 flash("Este número já recebeu um convite de outro membro do FeedIn.", "warning")
-                return redirect(url_for('dashboard', aba='configuracoes'))
+                return redirect(url_for('dashboard', aba='conexoes', tab='pioneiro'))
         else:
-            # É um convite inédito: cria o registro na tabela de controle
             novo_convite = Convite(
                 id_remetente=current_user.id,
                 whatsapp_destino=numero_destino,
                 status_onboarding=False
             )
+            if hasattr(novo_convite, 'arte_convite'):
+                novo_convite.arte_convite = arte_key
             database.session.add(novo_convite)
             database.session.commit()
 
-        # 3. Preparação do Link de Cadastro (Garante o id_indicador no futuro)
-        link_registro = url_for('processar_convite_unificado', id_padrinho=current_user.id, _external=True)
+        # 3. Link de cadastro + mensagem com o card temático
+        link_registro = url_for(
+            'processar_convite_unificado',
+            id_padrinho=current_user.id,
+            arte=arte_key,
+            _external=True
+        )
+        info_arte = ARTES_CONVITE_CORE[arte_key]
 
-        # Mensagem direta e focada na rede geral de Piracicaba
         texto_base = (
-            f"Olá {nome_amigo}! Estou no FeedIn resgatando memórias de Piracicaba "
-            f"e lembrei de você. 🕸️\n\n"
-            f"Crie seu perfil pelo link para fazermos parte da mesma rede de confiança: {link_registro}"
+            f"Olá {nome_amigo}! Estou no Core do FeedIn em Piracicaba "
+            f"{info_arte['chamada']} (Card: {info_arte['titulo']}).\n\n"
+            f"Crie seu perfil para fazermos parte da rede e, se curtir, passe adiante para sua turma: "
+            f"{link_registro}"
         )
 
-        # Ajuste do prefixo internacional do WhatsApp
-        numero_completo = numero_destino if numero_destino.startswith('55') else "55" + numero_destino
-        whatsapp_url = f"https://api.whatsapp.com/send?phone={numero_completo}&text={quote(texto_base)}"
-
+        whatsapp_url = f"https://api.whatsapp.com/send?phone={numero_destino}&text={quote(texto_base)}"
         return redirect(whatsapp_url)
 
     except Exception as e:
         database.session.rollback()
         print(f"\n💥 ERRO CRÍTICO NO FLUXO DE CONVITE: {str(e)}\n")
         flash("Erro ao processar o convite. Tente novamente.", "danger")
-        return redirect(url_for('dashboard', aba='configuracoes'))
+        return redirect(url_for('dashboard', aba='conexoes', tab='pioneiro'))
 
 
 @current_app.route('/servir-foto-perfil/<int:usuario_id>')

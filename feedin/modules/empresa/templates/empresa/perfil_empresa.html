@@ -7,6 +7,54 @@
         --cor-secundaria: {{ empresa.cor_secundaria if empresa.cor_secundaria else '#343a40' }};
     }
 
+    .text-tema-primario {
+        color: var(--cor-primaria) !important;
+    }
+
+    .text-tema-secundario {
+        color: var(--cor-secundaria) !important;
+    }
+
+    .bg-tema-primario {
+        background-color: var(--cor-primaria) !important;
+        color: #ffffff !important;
+    }
+
+    .bg-tema-secundario {
+        background-color: var(--cor-secundaria) !important;
+        color: #ffffff !important;
+    }
+
+    .badge-tema-suave {
+        background-color: color-mix(in srgb, var(--cor-primaria) 12%, #ffffff) !important;
+        color: var(--cor-primaria) !important;
+        border: 1px solid color-mix(in srgb, var(--cor-primaria) 28%, transparent) !important;
+    }
+
+    .btn-outline-tema {
+        color: var(--cor-primaria) !important;
+        border-color: var(--cor-primaria) !important;
+        background-color: transparent !important;
+        transition: all 0.2s ease;
+    }
+
+    .btn-outline-tema:hover,
+    .btn-outline-tema:focus {
+        background-color: var(--cor-primaria) !important;
+        border-color: var(--cor-primaria) !important;
+        color: #ffffff !important;
+    }
+
+    .accordion-button:not(.collapsed) {
+        color: var(--cor-primaria) !important;
+        background-color: color-mix(in srgb, var(--cor-primaria) 5%, transparent) !important;
+    }
+
+    .accordion-button:focus {
+        box-shadow: none !important;
+        border-color: color-mix(in srgb, var(--cor-primaria) 25%, transparent) !important;
+    }
+
     /* 🌟 HERO COM O MESMO PADRÃO VISUAL DO PERFIL LOCAL */
     .empresa-hero {
         background: linear-gradient(135deg, var(--cor-primaria) 0%, var(--cor-secundaria) 100%);
@@ -64,7 +112,7 @@
         width: 85px;
         height: 85px;
         z-index: 20;
-        display: none; /* Oculta no desktop */
+        display: none;
     }
 
     /* 🌟 FUNDO ACETINADO PARA DESTAQUE DOS CARDS */
@@ -92,18 +140,16 @@
             align-items: center;
             justify-content: flex-end;
             text-align: center;
-            padding: 120px 20px 30px 20px; /* Espaço superior gerado para a logomarca não encostar */
+            padding: 120px 20px 30px 20px;
             min-height: 400px;
         }
         .empresa-info-overlay .row { flex-direction: column !important; }
         .empresa-hero h1 { font-size: 1.6rem; }
 
-        /* Exibe a logomarca centralizada absoluta no topo no mobile */
         .logo-topo-mobile {
             display: block;
         }
 
-        /* Oculta a logomarca que ficava na lateral no formato antigo */
         .logomarca-desktop-col {
             display: none !important;
         }
@@ -133,7 +179,7 @@
             {# COLUNA ESQUERDA DO HERO #}
             <div class="col-lg-7 col-md-6 text-center text-md-start">
 
-                {# 📱 LOGOMARCA CENTRALIZADA EXCLUSIVA PARA PWA/MOBILE (Simples e Direta) #}
+                {# 📱 LOGOMARCA CENTRALIZADA EXCLUSIVA PARA PWA/MOBILE #}
                 <div class="d-flex d-md-none justify-content-center mt-4 mb-3">
                     <div class="bg-white p-1 rounded-4 shadow-sm border overflow-hidden" style="width: 90px; height: 90px;">
                         <img src="{{ empresa.url_logomarca }}" alt="{{ empresa.nome }}" style="object-fit: cover; width: 100%; height: 100%; border-radius: 12px;">
@@ -187,7 +233,7 @@
                                 data-bs-target="#modalEscolherEpocas"
                                 class="btn btn-light rounded-pill px-4 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2"
                                 style="color: var(--cor-primaria); font-size: 0.88rem;">
-                            <i class="fas fa-plus text-primary"></i> Seguir Estabelecimento
+                            <i class="fas fa-plus text-tema-primario"></i> Seguir Estabelecimento
                         </button>
                     {% else %}
                         <button type="button"
@@ -282,8 +328,9 @@
                             <a href="{{ acao_principal.url }}"
                                target="{{ acao_principal.target or '_blank' }}"
                                rel="noopener noreferrer"
-                               class="btn btn-{{ acao_principal.cor }} ...">
-                                <i class="{{ acao_principal.icone }}"></i> {{ acao_principal.texto }}
+                               class="btn btn-light rounded-pill px-4 fw-bold w-100 py-2 fs-6 shadow-sm"
+                               style="color: var(--cor-primaria);">
+                                <i class="{{ acao_principal.icone }} me-1"></i> {{ acao_principal.texto }}
                             </a>
                         {% else %}
                             <button class="btn btn-outline-light btn-lg rounded-pill px-4 fw-semibold w-100 py-2 fs-6" disabled>
@@ -312,13 +359,13 @@
                     {# 🛠️ PAINEL DE SERVIÇOS & VALORES #}
                     <div class="accordion-item border-0 mb-3 rounded-4 shadow-sm fundo-acetinado overflow-hidden">
                         <h2 class="accordion-header" id="headingServicos">
-                            <button class="accordion-button collapsed fw-bold text-secondary bg-transparent shadow-none py-3 px-4"
+                            <button class="accordion-button collapsed fw-bold text-tema-secundario bg-transparent shadow-none py-3 px-4"
                                     type="button"
                                     data-bs-toggle="collapse"
                                     data-bs-target="#collapseServicos"
                                     aria-expanded="false"
                                     aria-controls="collapseServicos">
-                                <span><i class="bi bi-list-stars me-2 text-primary fs-5"></i> Serviços & Valores em Destaque</span>
+                                <span><i class="bi bi-list-stars me-2 text-tema-primario fs-5"></i> Serviços &amp; Valores em Destaque</span>
                             </button>
                         </h2>
                         <div id="collapseServicos" class="accordion-collapse collapse" aria-labelledby="headingServicos" data-bs-parent="#accordionPerfilPro">
@@ -333,7 +380,7 @@
                                                         <small class="text-muted"><i class="bi bi-clock me-1"></i> Duração: {{ servico.duracao_em_minutos }} min</small>
                                                     </div>
                                                     <div class="text-end">
-                                                        <span class="badge rounded-pill px-3 py-2 fw-bold fs-6 shadow-sm" style="background-color: var(--cor-primaria); color: #fff;">
+                                                        <span class="badge rounded-pill px-3 py-2 fw-bold fs-6 shadow-sm bg-tema-primario">
                                                             R$ {{ "%.2f"|format(servico.preco) }}
                                                         </span>
                                                     </div>
@@ -351,13 +398,13 @@
                     {# 👥 PAINEL DE NOSSA EQUIPE #}
                     <div class="accordion-item border-0 rounded-4 shadow-sm fundo-acetinado overflow-hidden">
                         <h2 class="accordion-header" id="headingEquipe">
-                            <button class="accordion-button collapsed fw-bold text-secondary bg-transparent shadow-none py-3 px-4"
+                            <button class="accordion-button collapsed fw-bold text-tema-secundario bg-transparent shadow-none py-3 px-4"
                                     type="button"
                                     data-bs-toggle="collapse"
                                     data-bs-target="#collapseEquipe"
                                     aria-expanded="false"
                                     aria-controls="collapseEquipe">
-                                <span><i class="bi bi-people-fill me-2 text-primary fs-5"></i> Nossa Equipe & Profissionais</span>
+                                <span><i class="bi bi-people-fill me-2 text-tema-primario fs-5"></i> Nossa Equipe &amp; Profissionais</span>
                             </button>
                         </h2>
                         <div id="collapseEquipe" class="accordion-collapse collapse" aria-labelledby="headingEquipe" data-bs-parent="#accordionPerfilPro">
@@ -388,7 +435,7 @@
                                                 {% set colab_user_id = colab.usuario_core_id %}
                                                 {% set is_proprio_colab = current_user.is_authenticated and colab_user_id and ((colab_user_id | int) == (current_user.id | int)) %}
 
-                                                {# Botão de Conexão (exibe apenas se o profissional tiver conta no Core e não for o próprio usuário) #}
+                                                {# Botão de Conexão #}
                                                 {% if current_user.is_authenticated and colab_user_id and not is_proprio_colab %}
                                                     {% set cid = colab_user_id | int %}
                                                     {% set status_conexao_colab = status_conexoes_usuario.get(cid) or status_conexoes_usuario.get(cid | string) %}
@@ -401,7 +448,7 @@
                                                                 <i class="bi bi-person-check-fill"></i> Conectados
                                                             </span>
                                                         {% elif status_conexao_colab == 'pendente' %}
-                                                            <span class="badge bg-light text-primary border border-primary-subtle px-2 py-1" style="font-size: 0.65rem;" title="Solicitação de conexão enviada">
+                                                            <span class="badge badge-tema-suave px-2 py-1" style="font-size: 0.65rem;" title="Solicitação de conexão enviada">
                                                                 <i class="bi bi-send-check-fill"></i> Solicitado
                                                             </span>
                                                         {% else %}
@@ -411,7 +458,7 @@
                                                                     hx-target="#conexao-equipe-container-{{ cid }}"
                                                                     hx-swap="outerHTML"
                                                                     onclick="event.stopPropagation();"
-                                                                    class="btn btn-xs btn-outline-primary rounded-pill px-2 py-1 shadow-none d-flex align-items-center gap-1"
+                                                                    class="btn btn-xs btn-outline-tema rounded-pill px-2 py-1 shadow-none d-flex align-items-center gap-1"
                                                                     style="font-size: 0.68rem;"
                                                                     title="Solicitar Conexão com {{ colab.nome }}">
                                                                 <i class="bi bi-person-plus-fill"></i> Conectar
@@ -436,7 +483,7 @@
                 {# 🔒 AVISO DO PLANO FREE #}
                 <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 fundo-acetinado border-dashed">
                     <div class="text-center py-4">
-                        <i class="bi bi-rocket-takeoff text-primary fs-1 mb-2"></i>
+                        <i class="bi bi-rocket-takeoff text-tema-primario fs-1 mb-2"></i>
                         <h5 class="fw-bold text-dark">Conheça o ecossistema completo do FeedIn Pró</h5>
                         <p class="text-muted small max-w-500 mx-auto">
                             Este estabelecimento utiliza o plano Free, garantindo sua identidade visual e informações oficiais ativas na comunidade.
@@ -449,7 +496,7 @@
             {% if local %}
                 <div class="d-flex justify-content-between align-items-center mb-3 mt-4">
                     <div>
-                        <h4 class="fw-bold text-secondary mb-0">Linha do Tempo</h4>
+                        <h4 class="fw-bold text-tema-secundario mb-0">Linha do Tempo</h4>
                         <small class="text-muted">Histórias e memórias registradas neste espaço comercial.</small>
                     </div>
                 </div>
@@ -475,7 +522,7 @@
         <div class="col-lg-4">
             <div class="sticky-top" style="top: 20px;">
 
-                {# 🌟 CARD DE REPUTAÇÃO E AVALIAÇÃO (APENAS MÉDIA E AÇÃO) #}
+                {# 🌟 CARD DE REPUTAÇÃO E AVALIAÇÃO #}
                 <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 fundo-acetinado text-center">
                     <span class="d-block text-muted small text-uppercase fw-bold mb-1">Reputação Consolidada</span>
                     <div class="h2 fw-bold text-dark mb-1">
@@ -489,7 +536,6 @@
                     </div>
                     <small class="text-muted d-block mb-3">{{ rating_data.total }} avaliações unificadas</small>
 
-                    {# Formulário de feedback retrátil (Abre ao clicar nas estrelas) #}
                     <div id="feedback-container" class="mt-3 d-none text-start bg-white p-3 rounded-4 shadow-sm border">
                         <form action="{{ url_for('empresa.criar_avaliacao_empresa', empresa_uuid=empresa.id) }}" method="POST">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -506,7 +552,7 @@
 
                 {# 🌟 2. ATENDIMENTO COMERCIAL (WHATSAPP) #}
                 <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 fundo-acetinado">
-                    <h6 class="text-uppercase fw-bold text-muted small mb-3">Atendimento Comercial</h6>
+                    <h6 class="text-uppercase fw-bold text-tema-secundario small mb-3">Atendimento Comercial</h6>
 
                     <div class="d-flex flex-column gap-3">
                         {% if empresa.telefone %}
@@ -526,9 +572,9 @@
 
                 {# 🌟 3. COMUNIDADE & CLIENTES (SEGUIDORES E CLIENTES VERIFICADOS) #}
                 <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 fundo-acetinado">
-                    <h6 class="fw-bold text-secondary mb-3 border-bottom pb-2 d-flex justify-content-between align-items-center">
-                        <span><i class="bi bi-people-fill me-2 text-primary"></i> Comunidade & Clientes</span>
-                        <span class="badge bg-secondary-subtle text-secondary rounded-pill" style="font-size: 0.65rem;">
+                    <h6 class="fw-bold text-tema-secundario mb-3 border-bottom pb-2 d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-people-fill me-2 text-tema-primario"></i> Comunidade &amp; Clientes</span>
+                        <span class="badge badge-tema-suave rounded-pill" style="font-size: 0.65rem;">
                             {{ vinculos_core | length if vinculos_core else 0 }}
                         </span>
                     </h6>
@@ -539,7 +585,6 @@
                                 {% set usuario = vinculo.usuario %}
                                 {% set is_cliente_empresa = usuario.cpf_hash and (usuario.cpf_hash in cpfs_clientes_empresa) %}
 
-                                {# 🌟 CAPTURA ROBUSTA DA AVALIAÇÃO (Busca por int e por string) #}
                                 {% set ultimo_comentario = none %}
                                 {% if avaliacoes_por_usuario_id %}
                                     {% set ultimo_comentario = avaliacoes_por_usuario_id.get(usuario.id) or avaliacoes_por_usuario_id.get(usuario.id|string) %}
@@ -550,7 +595,6 @@
 
                                 <div class="bg-white p-2.5 rounded-3 shadow-sm border position-relative {% if is_cliente_empresa %}border-warning border-2{% endif %}">
 
-                                    {# Cabeçalho do Card: Foto, Nome, Badge de Cliente e Conexão #}
                                     <div class="d-flex align-items-center justify-content-between gap-2">
                                         <div class="d-flex align-items-center gap-2 overflow-hidden">
                                             <img src="{{ url_for('static', filename=usuario.foto_url) }}"
@@ -582,7 +626,7 @@
                                                         <i class="bi bi-person-check-fill"></i> Conectados
                                                     </span>
                                                 {% elif status_conexao == 'pendente' %}
-                                                    <span class="badge bg-light text-primary border border-primary-subtle px-2 py-1 flex-shrink-0" style="font-size: 0.65rem;" title="Solicitação de conexão enviada">
+                                                    <span class="badge badge-tema-suave px-2 py-1 flex-shrink-0" style="font-size: 0.65rem;" title="Solicitação de conexão enviada">
                                                         <i class="bi bi-send-check-fill"></i> Solicitado
                                                     </span>
                                                 {% else %}
@@ -591,7 +635,7 @@
                                                             hx-target="#conexao-container-{{ usuario.id }}"
                                                             hx-swap="outerHTML"
                                                             onclick="event.stopPropagation();"
-                                                            class="btn btn-xs btn-outline-primary rounded-pill px-2 py-0.5 shadow-none flex-shrink-0 d-flex align-items-center gap-1"
+                                                            class="btn btn-xs btn-outline-tema rounded-pill px-2 py-0.5 shadow-none flex-shrink-0 d-flex align-items-center gap-1"
                                                             style="font-size: 0.68rem;"
                                                             title="Solicitar Conexão com {{ usuario.username }}">
                                                         <i class="bi bi-person-plus-fill"></i> Conectar
@@ -601,7 +645,7 @@
                                         {% endif %}
                                     </div>
 
-                                    {# 💬 COMENTÁRIO COM TOM DE CITAÇÃO REFINADO (DENTRO DO CARD) #}
+                                    {# 💬 COMENTÁRIO COM TOM DE CITAÇÃO REFINADO #}
                                     {% if ultimo_comentario %}
                                         <div class="mt-2 pt-2 border-top border-light-subtle">
                                             <a data-bs-toggle="collapse"
@@ -642,12 +686,12 @@
     </div>
 </div>
 
-{# 🌟 MODAL DE SELEÇÃO DE ÉPOCAS (GRAFO ESPAÇO-TEMPORAL DO CORE) #}
+{# 🌟 MODAL DE SELEÇÃO DE ÉPOCAS #}
 <div class="modal fade" id="modalEscolherEpocas" tabindex="-1" aria-labelledby="modalEscolherEpocasLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-sm">
         <div class="modal-content rounded-4 border-0 shadow">
             <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold text-secondary" id="modalEscolherEpocasLabel">Em que épocas frequenta?</h5>
+                <h5 class="modal-title fw-bold text-tema-secundario" id="modalEscolherEpocasLabel">Em que épocas frequenta?</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
@@ -665,7 +709,7 @@
                                         </label>
                                     </div>
                                     {% if ep.eh_vigente %}
-                                        <span class="badge bg-primary rounded-pill" style="font-size: 0.6rem;">Atual</span>
+                                        <span class="badge bg-tema-primario rounded-pill" style="font-size: 0.6rem;">Atual</span>
                                     {% endif %}
                                 </div>
                             {% endfor %}
@@ -677,7 +721,7 @@
             </div>
             <div class="modal-footer border-0 pt-0 d-flex gap-2">
                 <button type="button" class="btn btn-sm btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" onclick="prepararSeguirDireto('{{ empresa.local_id if empresa.local_id else empresa.id }}', false)" class="btn btn-sm btn-primary rounded-pill px-4 fw-bold" style="background-color: var(--cor-primaria); border-color: var(--cor-primaria);">Confirmar e Seguir</button>
+                <button type="button" onclick="prepararSeguirDireto('{{ empresa.local_id if empresa.local_id else empresa.id }}', false)" class="btn btn-sm rounded-pill px-4 fw-bold bg-tema-primario" style="border-color: var(--cor-primaria);">Confirmar e Seguir</button>
             </div>
         </div>
     </div>
@@ -720,7 +764,6 @@ function cancelarAvaliacao() {
     if (feedbackContainer) feedbackContainer.classList.add('d-none');
 }
 
-/* 🌟 FUNÇÃO DE SEGUIR / DEIXAR DE SEGUIR (BLUEPRINT EMPRESA) */
 async function prepararSeguirDireto(localId, jaSegue = false) {
     if (!localId || localId === 'None') {
         alert('Estabelecimento sem local físico vinculado.');
@@ -736,8 +779,7 @@ async function prepararSeguirDireto(localId, jaSegue = false) {
 
     if (!jaSegue) {
         const checkboxes = document.querySelectorAll('.checkbox-epoca-item:checked');
-        checkboxes.forEach(cb => formData.append('epocas[]', id => cb.value));
-        // Correção: append direto do valor
+        checkboxes.forEach(cb => formData.append('epocas[]', cb.value));
     }
 
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
@@ -763,7 +805,6 @@ async function prepararSeguirDireto(localId, jaSegue = false) {
     }
 }
 
-/* 🛡️ CONFIGURAÇÃO GLOBAL DO CSRF TOKEN PARA O HTMX */
 document.addEventListener('htmx:configRequest', (event) => {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
     if (csrfToken) {
