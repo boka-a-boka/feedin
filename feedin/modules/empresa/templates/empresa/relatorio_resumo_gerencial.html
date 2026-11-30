@@ -138,13 +138,21 @@
                         </thead>
                         <tbody>
                             {% for reg in registros %}
+                            {% set eh_reg_balcao = (reg.eh_balcao is defined and reg.eh_balcao) or (reg.tipo_origem is defined and reg.tipo_origem == 'manual') %}
                             <tr>
                                 <td class="ps-3">
                                     <span class="fw-semibold text-dark d-block">{{ reg.data }}</span>
                                     <small class="text-muted">{{ reg.hora_inicio }}</small>
                                 </td>
                                 <td>
-                                    <span class="fw-bold text-dark">{{ reg.cliente }}</span>
+                                    <div class="d-flex align-items-center flex-wrap gap-1">
+                                        <span class="fw-bold text-dark">{{ reg.cliente }}</span>
+                                        {% if eh_reg_balcao %}
+                                            <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.65rem;">
+                                                <i class="bi bi-shop me-1"></i>Balcão
+                                            </span>
+                                        {% endif %}
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="text-dark">{{ reg.servico }}</span>

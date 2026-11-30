@@ -55,6 +55,11 @@
             <div class="card border-0 shadow-sm p-3 bg-white border-start border-4 border-primary">
                 <span class="text-muted small fw-bold text-uppercase">Total de Atendimentos</span>
                 <h3 class="fw-bold text-dark mt-1 mb-0">{{ total_atendimentos }}</h3>
+                {% if total_balcao is defined and total_balcao > 0 %}
+                    <small class="text-warning-emphasis fw-semibold mt-1 d-block">
+                        <i class="bi bi-shop me-1"></i>{{ total_balcao }} via Balcão
+                    </small>
+                {% endif %}
             </div>
         </div>
         <div class="col-md-4">
@@ -83,7 +88,7 @@
                 <thead class="table-light">
                     <tr>
                         <th style="width: 15%;">Início Previsto</th>
-                        <th style="width: 35%;">Serviço</th>
+                        <th style="width: 35%;">Serviço / Cliente</th>
                         <th style="width: 15%;">Status</th>
                         <th style="width: 15%;">Término Real</th>
                         <th style="width: 20%;">Desvio (Tempo)</th>
@@ -91,12 +96,25 @@
                 </thead>
                 <tbody>
                     {% for p in itens_realizados %}
+                    {% set eh_item_balcao = (p.eh_balcao is defined and p.eh_balcao) or (p.tipo_origem is defined and p.tipo_origem == 'manual') %}
                     <tr>
                         <td>{{ p.data_hora_inicio.strftime('%d/%m/%Y %H:%M') if p.data_hora_inicio else '-' }}</td>
                         <td>
-                            <span class="fw-semibold text-wrap d-block" style="max-width: 280px; line-height: 1.3;">
-                                {{ p.nome_servico }}
-                            </span>
+                            <div class="d-flex align-items-center flex-wrap gap-1">
+                                <span class="fw-semibold text-wrap" style="max-width: 280px; line-height: 1.3;">
+                                    {{ p.nome_servico }}
+                                </span>
+                                {% if eh_item_balcao %}
+                                    <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.65rem;">
+                                        <i class="bi bi-shop me-1"></i>Balcão
+                                    </span>
+                                {% endif %}
+                            </div>
+                            {% if p.cliente_nome is defined and p.cliente_nome %}
+                                <small class="text-muted d-block" style="font-size: 0.72rem;">
+                                    Cliente: {{ p.cliente_nome }}
+                                </small>
+                            {% endif %}
                         </td>
                         <td>
                             <span class="badge bg-secondary">{{ p.status_item or 'pendente' }}</span>

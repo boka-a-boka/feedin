@@ -483,6 +483,22 @@ def dashboard_empresa(empresa_id):
     tempo_minimo_empresa = min(duracoes_validas) if duracoes_validas else 30
 
     # =========================================================================
+    # 🎯 2B. HIDRATAÇÃO DE SERVIÇOS E PREÇOS VIGENTES PARA O BALCÃO
+    # =========================================================================
+    precos_vigentes = EseServicoPreco.query.filter(
+        EseServicoPreco.empresa_id == empresa_id,
+        EseServicoPreco.novo_valor > 0
+    ).all()
+    mapa_precos_balcao = {p.taxonomia_id: float(p.novo_valor) for p in precos_vigentes}
+
+    with db.session.no_autoflush:
+        for srv in servicos_oferecidos:
+            srv.preco_vigente = mapa_precos_balcao.get(getattr(srv, 'taxonomia_id', None), 0.0)
+            srv.valor = srv.preco_vigente
+            if not getattr(srv, 'nome', None) and getattr(srv, 'servico_taxonomia', None):
+                srv.nome = srv.servico_taxonomia.nome
+
+    # =========================================================================
     # 🎯 3. FILA OPERACIONAL EM TEMPO REAL
     # =========================================================================
     query_em_andamento = AghAgendamento.query.join(AghAgendamento.itens).filter(
@@ -532,6 +548,20 @@ def dashboard_empresa(empresa_id):
         )
 
     todos_agendamentos = query_agendamentos.all()
+
+    # Mapeia nomes da fila de ativação por agendamento_id para atendimentos avulsos
+    mapa_fila_por_agendamento = {}
+    agendamento_ids_dia = [ag.id for ag in todos_agendamentos if getattr(ag, 'id', None) is not None]
+    if agendamento_ids_dia and 'ModFilaAtivacaoCliente' in globals() and hasattr(ModFilaAtivacaoCliente, 'agendamento_id'):
+        try:
+            registros_fila = ModFilaAtivacaoCliente.query.filter(
+                ModFilaAtivacaoCliente.agendamento_id.in_(agendamento_ids_dia)
+            ).order_by(ModFilaAtivacaoCliente.id.asc()).all()
+            for reg_fila in registros_fila:
+                if reg_fila.agendamento_id is not None and getattr(reg_fila, 'nome', None):
+                    mapa_fila_por_agendamento[int(reg_fila.agendamento_id)] = str(reg_fila.nome).strip()
+        except Exception as e:
+            print(f"⚠️ [DASHBOARD AVULSO] Erro ao buscar ModFilaAtivacaoCliente: {e}")
 
     # =========================================================================
     # 🎯 5. APURAÇÃO DAS MÉTRICAS E MONTAGEM DA GRADE
@@ -587,6 +617,10 @@ def dashboard_empresa(empresa_id):
             if beneficiario_uuid_real:
                 beneficiario_uuid_real = str(beneficiario_uuid_real).strip()
 
+        tipo_origem_ag = str(getattr(item, 'tipo_origem', '') or '').strip().lower()
+        eh_avulso = (tipo_origem_ag == 'manual' and not cliente_uuid_real)
+        nome_fila_avulso = mapa_fila_por_agendamento.get(int(item.id)) if (eh_avulso and getattr(item, 'id', None) is not None) else None
+
         nome_cliente = "Cliente Avulso"
         if cliente_obj:
             nome_cliente = (
@@ -594,6 +628,8 @@ def dashboard_empresa(empresa_id):
                     getattr(cliente_obj, 'razao_social', None) or
                     "Cliente Avulso"
             )
+        elif nome_fila_avulso:
+            nome_cliente = nome_fila_avulso
 
         tem_beneficiario = beneficiario_obj is not None
         nome_beneficiario = getattr(beneficiario_obj, 'nome', '') if tem_beneficiario else ''
@@ -794,6 +830,8 @@ def dashboard_empresa(empresa_id):
                     'data_hora_inicio_real': raw_dt_inicio_real,
 
                     'cliente_nome': nome_cliente,
+                    'eh_avulso': eh_avulso,
+                    'classe_card_avulso': 'card-agendamento-avulso border-warning bg-warning-subtle' if eh_avulso else '',
                     'foto_atendido': foto_atendido_url,
                     'inicial_cliente': inicial_atendido,
                     'cliente_telefone': whatsapp_cliente,
@@ -913,6 +951,12 @@ def dashboard_empresa(empresa_id):
         profissionais_ativos=profissionais_ativos,
         total_notificacoes_nao_lidas=total_notificacoes_nao_lidas,
         notificacoes=notificacoes_empresa,
+        agora_tz=agora_tz,
+        hora_atual_str=agora_tz.strftime('%H:%M'),
+        servicos=servicos_oferecidos,
+        servicos_oferecidos=servicos_oferecidos,
+        profissionais=profissionais_ativos if pode_gerenciar else (
+            [contrato_colaborador] if contrato_colaborador else []),
         pode_gerenciar=pode_gerenciar,
         e_colaborador=e_colaborador,
         colaboradorcontrato=contrato_colaborador,
@@ -2136,53 +2180,64 @@ def habilitar_cliente_no_modulo():
     return render_template('auth/validar_identidade.html', form=form, next_url=proximo_passo)
 
 
-@agenda_bp.route('/agenda/balcao/gerar-fila', methods=['POST'])
-def gerar_fila_ativacao():
-    nome = request.form.get('nome')
-    cpf_limpo = re.sub(r'\D', '', request.form.get('cpf'))
-    whatsapp = request.form.get('whatsapp')
-    email = request.form.get('email')  # Pode vir em branco do balcão
+@agenda_bp.route('/<string:slug_empresa>/balcao/gerar-fila', methods=['POST'])
+@login_required
+@requer_acesso_modulo('agenda')
+def gerar_fila_ativacao(slug_empresa: str):
+    empresa = EseEmpresa.query.filter_by(slug=slug_empresa).first_or_404()
+    nome = (request.form.get('nome') or '').strip()
+    cpf_limpo = re.sub(r'\D', '', request.form.get('cpf') or '')
+    whatsapp = (request.form.get('whatsapp') or '').strip()
+    email = (request.form.get('email') or '').strip().lower()
 
-    # 1. Checagem imediata no Core para ver se ele já é da base do FeedIn
+    if not nome or not cpf_limpo:
+        flash("❌ Nome e CPF são obrigatórios para gerar o link de ativação.", "danger")
+        return redirect(url_for('agenda.painel_agenda'))
+
     usuario_existente = Usuario.query.filter_by(cpf=cpf_limpo).first()
-
-    # 2. Define os tempos de controle do processo
     agora = datetime.now(timezone.utc)
-    tempo_limite = agora + timedelta(hours=24)  # Regra interna inflexível de 24h
+    tempo_limite = agora + timedelta(hours=24)
+    token = gerar_token_cadastro(cpf_limpo)
 
-    # 3. Alimenta a Mesa de Limbo
     novo_limbo = ModFilaAtivacaoCliente(
         usuario_id=usuario_existente.id if usuario_existente else None,
         nome=nome,
         cpf=cpf_limpo,
-        whatsapp=whatsapp,
-        email=email if email else None,
+        whatsapp=whatsapp or None,
+        email=email or None,
+        token=token,
         data_disparo=agora,
         data_expiracao=tempo_limite,
-        data_tentativa_abertura=None  # Começa sem nenhuma tentativa
+        data_tentativa_abertura=None
     )
 
     db.session.add(novo_limbo)
     db.session.commit()
 
-    # Gera o token de transporte seguro contendo o CPF
-    token = gerar_token_cadastro(cpf_limpo)
     link_final = url_for('agenda.concluir_via_link', token=token, _external=True)
+    # TODO: disparar envio de link_final via WhatsApp quando o conector estiver ativo
 
-    # Dispara o WhatsApp acessório com o link_final...
-    flash("Agendamento fixado. Link temporário de ativação gerado na fila.", "success")
+    flash("✅ Agendamento fixado. Link temporário de ativação gerado na fila (válido por 24h).", "success")
     return redirect(url_for('agenda.painel_agenda'))
 
 
 @agenda_bp.route('/concluir-ativacao/<token>', methods=['GET', 'POST'])
 def concluir_via_link(token):
-    # -------------------------------------------------------------------------
-    # CONDUTOR DE ENTRADA: Recupera o registro temporário do limbo do balcão
-    # -------------------------------------------------------------------------
-    # Ajustado dinamicamente para o nome real da sua classe de trânsito
     registro_fila = ModFilaAtivacaoCliente.query.filter_by(token=token).first_or_404()
 
-    # Resgata o contexto geográfico do local trazido pelo escaneamento do QR Code
+    agora = datetime.now(timezone.utc)
+    expiracao = registro_fila.data_expiracao
+    if expiracao and expiracao.tzinfo is None:
+        expiracao = expiracao.replace(tzinfo=timezone.utc)
+
+    if expiracao and agora > expiracao:
+        flash("⏳ Este link de ativação expirou (prazo de 24h). Solicite um novo link no atendimento.", "warning")
+        return render_template('cadastro/conclusao_modulo.html', fila=registro_fila, expirado=True)
+
+    if registro_fila.data_tentativa_abertura is None:
+        registro_fila.data_tentativa_abertura = agora
+        db.session.commit()
+
     id_local_atual = session.get('local_contexto_id')
 
     if request.method == 'POST':
@@ -2190,35 +2245,20 @@ def concluir_via_link(token):
         data_nascimento_raw = request.form.get('data_nascimento')
         senha_digitada = request.form.get('password')
 
-        # Validação básica de barreira
         if not senha_digitada:
             flash("A definição de uma senha é obrigatória para acessar seu painel.", "danger")
             return render_template('cadastro/conclusao_modulo.html', fila=registro_fila)
 
-        # -------------------------------------------------------------------------
-        # 1. TRATAMENTO CRITERIOSO E CONSISTÊNCIA PELO CPF
-        # -------------------------------------------------------------------------
-        # Consome a utilidade do Core para limpar a string vinda da fila
         cpf_hash_procurado, cpf_limpo = utils.preparar_e_hashear_cpf(registro_fila.cpf)
-
-        # -------------------------------------------------------------------------
-        # 2. VARREDURA SILENCIOSA NA ALFÂNDEGA
-        # -------------------------------------------------------------------------
-        # Verifica se este CPF já cruzou a fronteira e se tornou Cidadão no Core
         identidade_core = IdentidadeCivil.query.filter_by(cpf_hash=cpf_hash_procurado).first()
         usuario_id_core = identidade_core.usuario_id if identidade_core else None
 
-        # -------------------------------------------------------------------------
-        # 3. POPULAÇÃO OCULTA DE MEMÓRIA URBANA (Se já for Cidadão do Core)
-        # -------------------------------------------------------------------------
         if usuario_id_core and id_local_atual:
             try:
-                # Localiza o período cronológico vigente do ecossistema
                 epoca_atual = Epoca.query.filter_by(eh_vigente=True).first()
                 if not epoca_atual:
                     epoca_atual = Epoca.query.filter(Epoca.nome_exibicao.like('%(Atual)%')).first()
 
-                # A) Cria o vínculo de pertencimento com o estabelecimento (se inédito)
                 vinculo_existente = VinculoUsuarioLocal.query.filter_by(
                     usuario_id=usuario_id_core,
                     local_id=id_local_atual
@@ -2232,7 +2272,6 @@ def concluir_via_link(token):
                     )
                     db.session.add(novo_vinculo)
 
-                # B) Registra a presença na linha do tempo histórica da época
                 if epoca_atual:
                     historico_existente = UsuarioLocalEpoca.query.filter_by(
                         id_usuario=usuario_id_core,
@@ -2249,24 +2288,20 @@ def concluir_via_link(token):
                         db.session.add(novo_historico)
 
             except Exception as e:
-                # Falha silenciosa: Regra de ouro (O Core nunca trava o negócio da empresa parceira)
                 current_app.logger.error(f"⚠️ Erro silencioso ao processar memória social no onboarding: {str(e)}")
 
-        # -------------------------------------------------------------------------
-        # 4. INSTANCIAÇÃO DO CADASTRO AUTÔNOMO (Fora do except, no fluxo principal do POST)
-        # -------------------------------------------------------------------------
         try:
-            # Importa o motor de hash do __init__.py global do Core
             from feedin import bcrypt
 
-            # Gera o hash seguro padrão utilizando o Bcrypt real
             senha_hasheada_modulo = bcrypt.generate_password_hash(senha_digitada).decode('utf-8')
-
-            # Gera o username automático a partir da primeira parte do e-mail
-            username_gerado = email_obrigatorio.split('@')[0] if email_obrigatorio else f"user_{int(datetime.now().timestamp())}"
+            username_gerado = (
+                email_obrigatorio.split('@')[0]
+                if email_obrigatorio
+                else f"user_{int(datetime.now().timestamp())}"
+            )
 
             novo_cliente = ModCadastroCliente(
-                usuario_id=usuario_id_core,  # Vincula o ID encontrado ou salva como None (Avulso)
+                usuario_id=usuario_id_core,
                 nome=registro_fila.nome,
                 whatsapp=registro_fila.whatsapp,
                 email=email_obrigatorio if email_obrigatorio else None,
@@ -2274,19 +2309,10 @@ def concluir_via_link(token):
                 username_modulo=username_gerado,
                 senha_modulo_hash=senha_hasheada_modulo
             )
-
-            # DISPARA A MÁGICA DO SEU SETTER (@cpf.setter)
-            # Consome o current_app.fernet definido no seu __init__.py
             novo_cliente.cpf = cpf_limpo
 
             db.session.add(novo_cliente)
-
-            # -------------------------------------------------------------------------
-            # 5. LIMPEZA DOS RASTROS DA FILA TEMPORÁRIA
-            # -------------------------------------------------------------------------
             db.session.delete(registro_fila)
-
-            # Comita toda a operação de forma atômica e segura
             db.session.commit()
 
             flash("Seu acesso de conveniência foi ativado com sucesso!", "success")
@@ -2299,6 +2325,106 @@ def concluir_via_link(token):
             return render_template('cadastro/conclusao_modulo.html', fila=registro_fila)
 
     return render_template('cadastro/conclusao_modulo.html', fila=registro_fila)
+
+def _resolver_alocacao_sequencial_balcao(empresa_id, servicos_sel, data_inicio_proposta, profissional_preferencial_id=None):
+    """
+    Aloca cada serviço a um contrato ativo habilitado em EseColaboradorServicoHabilidade,
+    avançando o cursor de horário de forma sequencial e buscando a próxima janela livre
+    quando o horário inicial não comporta a sequência.
+    """
+    if not servicos_sel:
+        return [], data_inicio_proposta
+
+    # Mapeia servico_oferecido_id -> lista de contratos ativos habilitados
+    habilidades = EseColaboradorServicoHabilidade.query.filter(
+        EseColaboradorServicoHabilidade.servico_oferecido_id.in_([s.id for s in servicos_sel])
+    ).all()
+
+    contratos_ativos = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.status_profissional == 'ativo',
+        ColaboradorContrato.data_desligamento.is_(None)
+    ).all()
+    mapa_contratos = {str(c.id): c for c in contratos_ativos}
+
+    hab_por_servico = {}
+    for h in habilidades:
+        cid = str(h.contrato_id)
+        if cid in mapa_contratos:
+            hab_por_servico.setdefault(h.servico_oferecido_id, []).append(cid)
+
+    # Busca agendamentos existentes no dia para checar conflito por colaborador
+    inicio_dia = datetime.combine(data_inicio_proposta.date(), time.min)
+    fim_dia = datetime.combine(data_inicio_proposta.date(), time.max)
+    itens_dia = (
+        AghAgendamentoItem.query.join(AghAgendamento)
+        .filter(
+            AghAgendamento.empresa_id == empresa_id,
+            AghAgendamento.data_hora_inicio >= inicio_dia,
+            AghAgendamento.data_hora_inicio <= fim_dia,
+            AghAgendamento.status.notin_(['cancelado', 'falta'])
+        )
+        .all()
+    )
+
+    # Tenta a partir do horário proposto, avançando de 15 em 15 min até limite das 21h do dia
+    cursor_tentativa = data_inicio_proposta
+    limite_dia = datetime.combine(data_inicio_proposta.date(), time(21, 0))
+
+    while cursor_tentativa < limite_dia:
+        cursor_item = cursor_tentativa
+        alocacoes = []
+        viavel = True
+
+        for idx, srv in enumerate(servicos_sel):
+            dur_min = getattr(srv, 'duracao_em_minutos', None) or 60
+            fim_item = cursor_item + timedelta(minutes=dur_min)
+
+            candidatos = list(hab_por_servico.get(srv.id, []))
+            # Prioriza o especialista escolhido se for o primeiro serviço ou se estiver habilitado
+            if profissional_preferencial_id and str(profissional_preferencial_id) in candidatos:
+                candidatos.remove(str(profissional_preferencial_id))
+                candidatos.insert(0, str(profissional_preferencial_id))
+
+            if not candidatos:
+                # Fallback se a empresa não cadastrou habilidade explícita na tabela
+                candidatos = [str(profissional_preferencial_id)] if profissional_preferencial_id else list(mapa_contratos.keys())
+
+            escolhido_id = None
+            for cid in candidatos:
+                conflito = False
+                for it in itens_dia:
+                    it_cid = str(getattr(it, 'colaborador_id_contrato', '') or '')
+                    if it_cid != cid:
+                        continue
+                    it_inicio = getattr(it, 'data_hora_inicio', None) or getattr(it.agendamento, 'data_hora_inicio', None)
+                    it_fim = getattr(it, 'data_hora_fim', None) or getattr(it.agendamento, 'data_hora_fim', None)
+                    if it_inicio and it_fim and (cursor_item < it_fim and fim_item > it_inicio):
+                        conflito = True
+                        break
+                if not conflito:
+                    escolhido_id = cid
+                    break
+
+            if not escolhido_id:
+                viavel = False
+                break
+
+            alocacoes.append({
+                'servico': srv,
+                'colaborador_id_contrato': escolhido_id,
+                'inicio_dt': cursor_item,
+                'fim_dt': fim_item,
+                'ordem_execucao': idx + 1
+            })
+            cursor_item = fim_item
+
+        if viavel and alocacoes:
+            return alocacoes, cursor_tentativa
+
+        cursor_tentativa += timedelta(minutes=15)
+
+    return [], data_inicio_proposta
 
 
 # ROTA AUXILIAR API: Quando o usuário clica no autocomplete, trazemos os dados brutos do local para preenchimento automático
@@ -2414,110 +2540,317 @@ def buscar_cadeira_substituta_livre(id_local, id_profissional_atual, data_inicio
     return None  # Ninguém disponível na mesma função
 
 
-@agenda_bp.route('/balcao/agendar', methods=['GET', 'POST'])
+def _montar_plano_atendimento_balcao(
+    empresa_id: int,
+    data_inicio: datetime,
+    servicos_sel: list,
+    duracao_fallback: int,
+    preco_fallback: float,
+    contrato_preferencial: ColaboradorContrato | None = None
+):
+    """
+    Resolve especialista (contrato.id Integer) e janela de horário para cada serviço
+    respeitando EseColaboradorServicoHabilidade e encadeando os serviços em sequência.
+    Retorna (lista_itens_planejados, data_hora_fim_total, preco_total).
+    """
+    contratos_ativos = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.status_profissional == 'ativo',
+        ColaboradorContrato.data_desligamento.is_(None)
+    ).all()
+
+    mapa_contratos = {c.id: c for c in contratos_ativos if c.id is not None}
+
+    if not servicos_sel:
+        dur = duracao_fallback or 60
+        contrato_escolhido = contrato_preferencial or (contratos_ativos[0] if contratos_ativos else None)
+        if not contrato_escolhido:
+            return [], data_inicio + timedelta(minutes=dur), float(preco_fallback or 0.0)
+        return [{
+            'servico': None,
+            'servico_id': None,
+            'contrato_id': int(contrato_escolhido.id),
+            'ordem_execucao': 1,
+            'inicio': data_inicio,
+            'fim': data_inicio + timedelta(minutes=dur),
+            'duracao_minutos': dur,
+            'preco_unitario': float(preco_fallback or 0.0),
+            'status_item': 'confirmado'
+        }], data_inicio + timedelta(minutes=dur), float(preco_fallback or 0.0)
+
+    cursor_inicio = data_inicio
+    preco_total = 0.0
+    itens_planejados = []
+
+    for ordem_idx, srv in enumerate(servicos_sel, start=1):
+        dur_item = int(getattr(srv, 'duracao_em_minutos', None) or duracao_fallback or 30)
+        fim_item = cursor_inicio + timedelta(minutes=dur_item)
+        preco_item = float(getattr(srv, 'preco', None) or 0.0)
+        preco_total += preco_item
+
+        # Contratos habilitados para este serviço específico na empresa
+        habilidades_srv = EseColaboradorServicoHabilidade.query.filter_by(
+            servico_oferecido_id=srv.id
+        ).all()
+        ids_habilitados = [
+            int(h.contrato_id) for h in habilidades_srv
+            if h.contrato_id is not None and int(h.contrato_id) in mapa_contratos
+        ]
+
+        # Se a tabela de habilidades não tiver vínculo cadastrado para o serviço, cai para contratos ativos
+        candidatos_ids = list(ids_habilitados) if ids_habilitados else [int(c.id) for c in contratos_ativos]
+
+        # Prioriza o profissional selecionado no combo se ele estiver entre os habilitados
+        contrato_alocado_id = None
+        if contrato_preferencial and int(contrato_preferencial.id) in candidatos_ids:
+            diag_pref = verificar_disponibilidade_agenda(
+                id_local=empresa_id,
+                id_profissional=int(contrato_preferencial.id),
+                data_inicio_proposta=cursor_inicio,
+                duracao_minutos=dur_item
+            )
+            if diag_pref.get('status_sugerido') == 'confirmado':
+                contrato_alocado_id = int(contrato_preferencial.id)
+
+        # Caso o preferencial não tenha habilidade ou esteja ocupado, tenta os demais habilitados
+        if contrato_alocado_id is None:
+            for cand_id in candidatos_ids:
+                diag_cand = verificar_disponibilidade_agenda(
+                    id_local=empresa_id,
+                    id_profissional=cand_id,
+                    data_inicio_proposta=cursor_inicio,
+                    duracao_minutos=dur_item
+                )
+                if diag_cand.get('status_sugerido') == 'confirmado':
+                    contrato_alocado_id = cand_id
+                    break
+
+        # Se nenhum candidato deu 'confirmado' exato, mantém o preferencial (se habilitado) ou o primeiro candidato
+        status_item = 'confirmado'
+        if contrato_alocado_id is None:
+            if contrato_preferencial and int(contrato_preferencial.id) in candidatos_ids:
+                contrato_alocado_id = int(contrato_preferencial.id)
+            elif candidatos_ids:
+                contrato_alocado_id = candidatos_ids[0]
+            status_item = 'pendente'
+
+        itens_planejados.append({
+            'servico': srv,
+            'servico_id': srv.id,
+            'contrato_id': contrato_alocado_id,
+            'ordem_execucao': ordem_idx,
+            'inicio': cursor_inicio,
+            'fim': fim_item,
+            'duracao_minutos': dur_item,
+            'preco_unitario': preco_item,
+            'status_item': status_item
+        })
+
+        # Próximo serviço começa onde este termina
+        cursor_inicio = fim_item
+
+    data_hora_fim_total = itens_planejados[-1]['fim'] if itens_planejados else data_inicio
+    preco_final = float(preco_fallback) if (preco_form_informado := (preco_fallback is not None and preco_fallback > 0 and not servicos_sel)) else preco_total
+    if not preco_final and preco_fallback is not None and preco_fallback > 0:
+        preco_final = float(preco_fallback)
+
+    return itens_planejados, data_hora_fim_total, preco_final
+
+
+@agenda_bp.route('/empresa/<int:empresa_id>/balcao/agendar', methods=['POST'])
 @login_required
-@requer_acesso_modulo('agenda')
-def criar_agendamento_balcao():
+@requer_modulo('agenda')
+def criar_agendamento_balcao(empresa_id):
     """
-    📌 CRIAR AGENDAMENTO DIRETO VIA BALCÃO OPERACIONAL
-    Permite ao operador/gestor agendar manualmente na grade com verificação
-    de disponibilidade e sistema inteligente de remanejamento/cadeira livre.
+    📌 AGENDAMENTO MANUAL NO BALCÃO (PRESENCIAL, TELEFONE, WHATSAPP)
+    Planeja serviços em sequência, aloca especialistas habilitados (contrato.id Integer)
+    e persiste AghAgendamento + AghAgendamentoItem.
     """
-    # 1. Se o usuário estiver apenas ACESSANDO a tela (GET), renderiza a interface
-    if request.method == 'GET':
-        return render_template('agenda/dashboard_cliente.html')
+    usuario_uuid = (
+        str(
+            getattr(current_user, 'uuid_colaborador', None)
+            or getattr(current_user, 'id_cadastro_cliente', None)
+            or getattr(current_user, 'uuid', None)
+            or getattr(current_user, 'id', '')
+        )
+        .strip()
+        .lower()
+    )
 
-    # 2. Se for uma submissão de dados (POST), executa o processamento do formulário
-    id_local = request.form.get('id_local', type=int)
-    profissional_id = request.form.get('id_profissional', type=int)
-    cliente_id = request.form.get('id_cliente', type=int)
-    servico_id = request.form.get('id_servico', type=int)
-    preco_real = request.form.get('preco_cobrado', type=float)
+    contrato_operador = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.id_cadastro_cliente == usuario_uuid,
+        ColaboradorContrato.status_profissional == 'ativo',
+        ColaboradorContrato.data_desligamento.is_(None)
+    ).first()
+    is_super_admin = bool(getattr(current_user, 'is_admin', False))
 
-    data_hora_str = request.form.get('data_hora_atendimento')
+    if not contrato_operador and not is_super_admin:
+        flash("Você não tem permissão para agendar no balcão desta empresa.", "warning")
+        return redirect(url_for('agenda.dashboard_cliente'))
 
-    # Validação preventiva de segurança
+    id_local = request.form.get('id_local', type=int) or empresa_id
+    prof_selecionado_raw = (request.form.get('id_profissional') or '').strip()
+    data_hora_str = (request.form.get('data_hora_atendimento') or '').strip()
+    preco_form = request.form.get('preco_cobrado', type=float)
+
+    raw_servicos = request.form.getlist('id_servico[]') or request.form.getlist('id_servico')
+    servico_ids = []
+    for item in raw_servicos:
+        if isinstance(item, str) and ',' in item:
+            servico_ids.extend([int(x.strip()) for x in item.split(',') if x.strip().isdigit()])
+        elif str(item).isdigit():
+            servico_ids.append(int(item))
+
     if not data_hora_str:
         flash("❌ A data e hora do atendimento são obrigatórias.", "danger")
-        return redirect(url_for('agenda.criar_agendamento_balcao'))
+        return redirect(url_for('agenda.dashboard_empresa', empresa_id=empresa_id))
 
     try:
         data_inicio = datetime.strptime(data_hora_str, "%Y-%m-%d %H:%M")
     except ValueError:
         flash("❌ Formato de data e hora inválido. Use AAAA-MM-DD HH:MM.", "danger")
-        return redirect(url_for('agenda.criar_agendamento_balcao'))
+        return redirect(url_for('agenda.dashboard_empresa', empresa_id=empresa_id))
 
-    duracao_minutos = request.form.get('duracao_servico', default=60, type=int)
+    # Bloqueio de agendamento retroativo no dia atual
+    agora_local = datetime.now(ZoneInfo('America/Sao_Paulo')).replace(tzinfo=None)
+    if data_inicio.date() == agora_local.date() and data_inicio < agora_local:
+        flash("❌ Não é permitido agendar em um horário que já passou no dia de hoje.", "danger")
+        return redirect(
+            url_for('agenda.dashboard_empresa', empresa_id=empresa_id, data=data_inicio.strftime('%Y-%m-%d'))
+        )
 
-    # Motor de verificação de disponibilidade da grade
-    diagnostico = verificar_disponibilidade_agenda(
-        id_local=id_local,
-        id_profissional=profissional_id,
-        data_inicio_proposta=data_inicio,
-        duracao_minutos=duracao_minutos
+    fechado, motivo_fechamento = _verificar_fechamento_data_balcao(id_local, data_inicio.date())
+    if fechado:
+        flash(f"⚠️ Atenção: data marcada como indisponível/fechada ({motivo_fechamento}).", "warning")
+
+    # Resolve contrato preferencial selecionado no combo (se informado)
+    contrato_preferencial = None
+    if prof_selecionado_raw:
+        contratos_empresa = ColaboradorContrato.query.filter(
+            ColaboradorContrato.id_local == id_local,
+            ColaboradorContrato.status_profissional == 'ativo',
+            ColaboradorContrato.data_desligamento.is_(None)
+        ).all()
+        alvo = prof_selecionado_raw.lower()
+        for c in contratos_empresa:
+            c_id_str = str(c.id).strip().lower() if c.id is not None else ''
+            c_cad_str = str(c.id_cadastro_cliente or '').strip().lower()
+            c_usr_str = str(c.id_usuario or '').strip().lower()
+            if alvo in {c_id_str, c_cad_str, c_usr_str}:
+                contrato_preferencial = c
+                break
+
+    servicos_sel, duracao_calculada, preco_composicao = _calcular_composicao_servicos_balcao(
+        empresa_id=id_local,
+        servico_ids=servico_ids,
+        valor_fallback=preco_form
+    )
+    duracao_fallback = request.form.get('duracao_servico', type=int) or duracao_calculada or 60
+    preco_fallback = preco_form if (preco_form is not None and preco_form > 0) else preco_composicao
+
+    itens_planejados, data_hora_fim_total, preco_total = _montar_plano_atendimento_balcao(
+        empresa_id=id_local,
+        data_inicio=data_inicio,
+        servicos_sel=servicos_sel,
+        duracao_fallback=duracao_fallback,
+        preco_fallback=preco_fallback,
+        contrato_preferencial=contrato_preferencial
     )
 
-    # Se o campo vier vazio (''), significa que é o próprio titular (None ou ID vazio)
-    beneficiario_id_raw = request.form.get('beneficiario_id')
-
-    # Converte para int/uuid conforme o seu model de agendamento exige, ou deixa None se for o titular
-    beneficiario_id = int(beneficiario_id_raw) if beneficiario_id_raw and beneficiario_id_raw.isdigit() else None
-
-    # -------------------------------------------------------------------------
-    # DECISÃO DO AGENDAMENTO BASEADO NO DIAGNÓSTICO DO MOTOR
-    # -------------------------------------------------------------------------
-    if diagnostico["status_sugerido"] == "confirmado":
-        novo_agendamento = AghAgendamento(
-            profissional_id=profissional_id,
-            cliente_id=cliente_id,
-            beneficiario_id=beneficiario_id,
-            servico_id=servico_id,
-            preco_cobrado=preco_real,
-            data_hora_inicio=data_inicio,
-            data_hora_fim=data_inicio + timedelta(minutes=duracao_minutos),
-            status='confirmado',
-            tipo_origem='manual'  # Balcão é inserção manual
+    if not itens_planejados or any(item['contrato_id'] is None for item in itens_planejados):
+        flash("❌ Não há profissional habilitado disponível para atender todos os serviços neste horário.", "danger")
+        return redirect(
+            url_for('agenda.dashboard_empresa', empresa_id=empresa_id, data=data_inicio.strftime('%Y-%m-%d'))
         )
-        db.session.add(novo_agendamento)
-        db.session.commit()
 
-        flash("✅ Agendamento realizado com sucesso!", "success")
-        return redirect(url_for('agenda.painel_gerencial'))
+    # Se algum item não conseguiu encaixe 'confirmado' limpo, avisa e não confirma cegamente
+    itens_pendentes = [item for item in itens_planejados if item['status_item'] != 'confirmado']
+    if itens_pendentes and len(itens_planejados) > 1:
+        flash("❌ Não foi possível confirmar disponibilidade para todos os serviços na sequência solicitada.", "danger")
+        return redirect(
+            url_for('agenda.dashboard_empresa', empresa_id=empresa_id, data=data_inicio.strftime('%Y-%m-%d'))
+        )
+    elif itens_pendentes:
+        # Para serviço único, confirma o item alocado no contrato resolvido
+        for item in itens_pendentes:
+            item['status_item'] = 'confirmado'
 
-    elif diagnostico["status_sugerido"] in ["sob_avaliacao_expediente", "conflito_agenda"]:
-        id_substituto = diagnostico.get("substituto_id")
+    profissional_principal_id = int(itens_planejados[0]['contrato_id'])
+    servico_id_principal = itens_planejados[0]['servico_id']
+    preco_cobrado_final = preco_total if preco_total > 0 else float(preco_form or 0.0)
 
-        if id_substituto:
-            # Resgata o profissional substituto
-            substituto = Usuario.query.get(id_substituto)
-            nome_substituto = getattr(substituto, 'username', 'outro especialista')
+    beneficiario_id = None
+    cliente_id = request.form.get('id_cliente') or None
 
-            # Cria a proposta de remanejamento na cadeira disponível
-            agendamento_resiliente = AghAgendamento(
-                profissional_id=id_substituto,
-                cliente_id=cliente_id,
-                servico_id=servico_id,
-                preco_cobrado=preco_real,
-                data_hora_inicio=data_inicio,
-                data_hora_fim=data_inicio + timedelta(minutes=duracao_minutos),
-                status='reagendamento_pendente',
-                tipo_origem='manual'
-            )
-            db.session.add(agendamento_resiliente)
-            db.session.commit()
+    novo_agendamento = AghAgendamento(
+        empresa_id=id_local,
+        cliente_id=cliente_id,
+        beneficiario_id=beneficiario_id,
+        valor_total=preco_cobrado_final,
+        data_hora_inicio=data_inicio,
+        data_hora_fim=data_hora_fim_total,
+        status='confirmado',
+        tipo_origem='manual'
+    )
+    db.session.add(novo_agendamento)
+    db.session.flush()
 
-            flash(
-                f"⚠️ Horário indisponível com o profissional original! "
-                f"Movido automaticamente para a cadeira de {nome_substituto}. "
-                f"Aguardando validação do cliente no app.", "warning"
-            )
-            return redirect(url_for('agenda.painel_gerencial'))
-        else:
-            flash("❌ Horário indisponível e nenhuma outra cadeira da mesma especialidade está livre.", "danger")
-            return redirect(url_for('agenda.painel_gerencial'))
+    for item in itens_planejados:
+        novo_item = AghAgendamentoItem(
+            agendamento_id=novo_agendamento.id,
+            servico_id=item['servico_id'],
+            colaborador_id_contrato=str(item['contrato_id']),
+            ordem_execucao=item['ordem_execucao'],
+            duracao_minutos=int(item['duracao_minutos']),
+            data_hora_inicio=item['inicio'],
+            data_hora_fim=item['fim'],
+            preco_unitario=item['preco_unitario'],
+            status_item=item['status_item'],
+        )
+        db.session.add(novo_item)
 
-    flash("❌ Não foi possível realizar o agendamento para este horário.", "danger")
-    return redirect(url_for('agenda.painel_gerencial'))
+    # Opcional: gera link temporário de 24h na fila de ativação para o cliente
+        # Opcional: gera link temporário de 24h na fila de ativação para o cliente
+        if request.form.get('gerar_fila_ativacao') == '1':
+            nome_cli = (request.form.get('nome') or '').strip()
+            cpf_limpo = re.sub(r'\D', '', request.form.get('cpf') or '')
+            whatsapp_cli = (request.form.get('whatsapp') or '').strip()
+            email_cli = (request.form.get('email') or '').strip().lower()
+
+            if nome_cli and cpf_limpo:
+                usuario_core = None
+                try:
+                    if 'ModCadastroCliente' in globals() and hasattr(ModCadastroCliente, 'cpf'):
+                        cli_obj = ModCadastroCliente.query.filter_by(cpf=cpf_limpo).first()
+                        if cli_obj and getattr(cli_obj, 'usuario_id', None):
+                            usuario_core = db.session.get(Usuario, cli_obj.usuario_id)
+                    elif hasattr(Usuario, 'cpf'):
+                        usuario_core = Usuario.query.filter_by(cpf=cpf_limpo).first()
+                except Exception:
+                    usuario_core = None
+
+                agora = datetime.now(timezone.utc)
+                campos_limbo = {
+                    'usuario_id': usuario_core.id if usuario_core else None,
+                    'nome': nome_cli,
+                    'whatsapp': whatsapp_cli or '',
+                    'email': email_cli or None,
+                    'data_disparo': agora,
+                    'data_expiracao': agora + timedelta(hours=24),
+                    'data_tentativa_abertura': None,
+                }
+                if hasattr(ModFilaAtivacaoCliente, 'agendamento_id'):
+                    campos_limbo['agendamento_id'] = novo_agendamento.id
+
+                novo_limbo = ModFilaAtivacaoCliente(**campos_limbo)
+                db.session.add(novo_limbo)
+
+    db.session.commit()
+    flash("✅ Agendamento manual realizado com sucesso!", "success")
+    return redirect(
+        url_for('agenda.dashboard_empresa', empresa_id=empresa_id, data=data_inicio.strftime('%Y-%m-%d'))
+    )
 
 
 @agenda_bp.route('/api/agenda/notificacoes-pendentes', methods=['GET'])
@@ -4962,6 +5295,74 @@ def _processar_post_agendamento(empresa, cliente_id, session_token, agendamento_
     flash(msg_sucesso, 'success')
     return redirect(url_for('agenda.dashboard_cliente'))
 
+def _calcular_composicao_servicos_balcao(empresa_id, servico_ids, valor_fallback=None):
+    """
+    Calcula duração total e valor vigente a partir de EseServicoOferecido e EseServicoPreco.
+    """
+    if not servico_ids:
+        return [], 0, float(valor_fallback or 0.0)
+
+    servicos = (
+        EseServicoOferecido.query.options(joinedload(EseServicoOferecido.servico_taxonomia))
+        .filter(
+            EseServicoOferecido.empresa_id == empresa_id,
+            EseServicoOferecido.id.in_(servico_ids)
+        )
+        .all()
+    )
+
+    taxonomia_ids = [s.taxonomia_id for s in servicos if getattr(s, 'taxonomia_id', None)]
+    mapa_precos = {}
+    if taxonomia_ids:
+        precos = EseServicoPreco.query.filter(
+            EseServicoPreco.empresa_id == empresa_id,
+            EseServicoPreco.taxonomia_id.in_(taxonomia_ids),
+            EseServicoPreco.novo_valor > 0
+        ).all()
+        mapa_precos = {p.taxonomia_id: float(p.novo_valor) for p in precos}
+
+    duracao_total = 0
+    valor_total = 0.0
+
+    for s in servicos:
+        preco_unit = mapa_precos.get(s.taxonomia_id, 0.0)
+        dur_raw = getattr(s, 'duracao_minutos', None) or getattr(s, 'tempo_duracao', None)
+        dur_srv = converter_duracao_para_minutos(dur_raw) or 0
+
+        s.preco_vigente = preco_unit
+        s.duracao_minutos_int = dur_srv
+
+        valor_total += preco_unit
+        duracao_total += dur_srv
+
+    if valor_total <= 0 and valor_fallback is not None:
+        valor_total = float(valor_fallback)
+
+    return servicos, duracao_total, valor_total
+
+
+def _verificar_fechamento_data_balcao(empresa_id, data_obj):
+    """
+    Verifica feriado (CadastroFeriado) e exceção de calendário da empresa (EseExcecaoCalendario).
+    Retorna (fechado: bool, motivo: str | None).
+    """
+    feriado = CadastroFeriado.query.filter_by(data=data_obj).first()
+    excecao = EseExcecaoCalendario.query.filter(
+        EseExcecaoCalendario.empresa_id == str(empresa_id),
+        EseExcecaoCalendario.contrato_id.is_(None),
+        EseExcecaoCalendario.ativo == True,
+        EseExcecaoCalendario.data_inicio <= data_obj,
+        EseExcecaoCalendario.data_fim >= data_obj
+    ).first()
+
+    if excecao and not excecao.trabalha:
+        return True, getattr(excecao, 'motivo', None) or "Exceção de calendário sem expediente"
+
+    if feriado and not (excecao and excecao.trabalha):
+        nome_feriado = getattr(feriado, 'descricao', None) or getattr(feriado, 'nome', None) or "Feriado"
+        return True, nome_feriado
+
+    return False, None
 
 # =============================================================================
 # ROTA PRINCIPAL REFATORADA E BLINDADA
@@ -9146,7 +9547,7 @@ def painel_indicadores_desempenho(empresa_id):
             nome_resolvido = f"Profissional #{c.id}"
         setattr(c, 'nome_exibicao', nome_resolvido)
 
-    # 📌 Consulta dos Itens de Agendamento
+    # 📌 Consulta dos Itens de Agendamento (inclui agendamentos de balcão / origem manual)
     query_itens = db.session.query(AghAgendamentoItem).join(
         AghAgendamento, AghAgendamentoItem.agendamento_id == AghAgendamento.id
     ).filter(
@@ -9170,7 +9571,7 @@ def painel_indicadores_desempenho(empresa_id):
 
     itens_brutos = query_itens.all()
 
-    # Busca em lote dos nomes dos serviços
+    # Busca em lote dos nomes dos serviços e da fila de ativação (balcão)
     servico_ids_unicos = list(set(item.servico_id for item in itens_brutos if item.servico_id))
     mapa_servicos = {}
     if servico_ids_unicos:
@@ -9179,12 +9580,37 @@ def painel_indicadores_desempenho(empresa_id):
             nome_srv = getattr(s, 'nome', None) or getattr(s, 'titulo', None) or f"Serviço #{s.id}"
             mapa_servicos[s.id] = nome_srv
 
+    agendamento_ids_unicos = list(set(item.agendamento_id for item in itens_brutos if getattr(item, 'agendamento_id', None)))
+    mapa_fila_balcao = {}
+    if agendamento_ids_unicos and 'ModFilaAtivacaoCliente' in globals() and hasattr(ModFilaAtivacaoCliente, 'agendamento_id'):
+        registros_fila = ModFilaAtivacaoCliente.query.filter(
+            ModFilaAtivacaoCliente.agendamento_id.in_(agendamento_ids_unicos)
+        ).order_by(ModFilaAtivacaoCliente.id.asc()).all()
+        for reg in registros_fila:
+            if reg.agendamento_id is not None and getattr(reg, 'nome', None):
+                mapa_fila_balcao[int(reg.agendamento_id)] = str(reg.nome).strip()
+
     total_atendimentos = len(itens_brutos)
     concluidos = 0
     saldo_minutos_total = 0
+    total_balcao = 0
     itens_processados = []
 
     for item in itens_brutos:
+        ag_obj = getattr(item, 'agendamento', None)
+        tipo_origem = str(getattr(ag_obj, 'tipo_origem', 'online') or 'online').strip().lower()
+        eh_balcao = (tipo_origem == 'manual')
+        if eh_balcao:
+            total_balcao += 1
+
+        cliente_obj = getattr(ag_obj, 'cliente', None)
+        nome_cliente = (
+            getattr(cliente_obj, 'nome', None)
+            or getattr(cliente_obj, 'razao_social', None)
+            or (mapa_fila_balcao.get(int(item.agendamento_id)) if (eh_balcao and item.agendamento_id) else None)
+            or ("Cliente Avulso" if eh_balcao else "Cliente")
+        )
+
         is_concluido = item.status_item in ['finalizado', 'concluido', 'concluído']
         if is_concluido:
             concluidos += 1
@@ -9204,7 +9630,10 @@ def painel_indicadores_desempenho(empresa_id):
             'data_hora_fim': item.data_hora_fim,
             'data_hora_fim_real': item.data_hora_fim_real,
             'nome_servico': nome_srv,
-            'desvio_minutos': desvio_minutos
+            'desvio_minutos': desvio_minutos,
+            'tipo_origem': tipo_origem,
+            'eh_balcao': eh_balcao,
+            'cliente_nome': nome_cliente
         })
 
     return render_template(
@@ -9220,6 +9649,7 @@ def painel_indicadores_desempenho(empresa_id):
         total_atendimentos=total_atendimentos,
         concluidos=concluidos,
         saldo_minutos_total=saldo_minutos_total,
+        total_balcao=total_balcao,
         itens_realizados=itens_processados
     )
 
@@ -10120,3 +10550,4 @@ def ajuda_colaborador():
         return redirect(url_for('agenda.ajuda_cliente'))
 
     return render_template('agenda/ajuda_colaborador.html')
+

@@ -98,6 +98,12 @@ class ModFilaAtivacaoCliente(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     usuario_id = db.Column(db.Integer, db.ForeignKey('usuario.id'), nullable=True)
+    agendamento_id = db.Column(
+        db.Integer,
+        db.ForeignKey('agh_agendamento.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True
+    )
 
     nome = db.Column(db.String(100), nullable=False)
     whatsapp = db.Column(db.String(20), nullable=False)
@@ -106,9 +112,6 @@ class ModFilaAtivacaoCliente(db.Model):
     data_disparo = db.Column(db.DateTime, nullable=True)
     data_expiracao = db.Column(db.DateTime, nullable=False)
     data_tentativa_abertura = db.Column(db.DateTime, nullable=True)
-
-    def __repr__(self):
-        return f"<ModFilaAtivacaoCliente {self.nome} - WhatsApp: {self.whatsapp}>"
 
 
 class FormLoginModulo(FlaskForm):

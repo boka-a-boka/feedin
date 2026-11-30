@@ -394,15 +394,17 @@ def obter_serializador():
     return URLSafeTimedSerializer(current_app.config["SECRET_KEY"])
 
 
+from flask_mail import Message
+from sqlalchemy import func
+
+
 @current_app.route('/esqueci-senha', methods=['GET', 'POST'])
 def esqueci_senha():
-    # 1. Instanciamos o formulário oficial do WTForms
     form = FormEsqueceuSenha()
 
-    # 2. O Flask-WTF valida o POST e o CSRF automaticamente aqui
     if form.validate_on_submit():
-        email = form.email.data
-        user = Usuario.query.filter_by(email=email).first()
+        email_digitado = (form.email.data or '').strip().lower()
+        user = Usuario.query.filter(func.lower(Usuario.email) == email_digitado).first()
 
         flash('Se o e-mail existir em nossa base, as instruções de recuperação foram enviadas.', 'info')
 
@@ -411,15 +413,38 @@ def esqueci_senha():
             token = s.dumps(user.email, salt='recuperacao-senha-salt')
             link_recuperacao = url_for('resetar_senha', token=token, _external=True)
 
-            print("\n" + "=" * 60)
-            print("📬 [SIMULAÇÃO DE E-MAIL DE RECUPERAÇÃO]")
-            print(f"Para: {user.email}")
-            print(f"Clique no link para resetar a senha:\n{link_recuperacao}")
-            print("=" * 60 + "\n")
+            remetente = (
+                current_app.config.get('MAIL_DEFAULT_SENDER')
+                or current_app.config.get('MAIL_USERNAME')
+            )
+            nome_usuario = getattr(user, 'nome', None) or 'usuário'
+
+            msg = Message(
+                subject='Recuperação de senha - FeedIn',
+                sender=remetente,
+                recipients=[user.email],
+                body=(
+                    f"Olá, {nome_usuario}!\n\n"
+                    f"Recebemos uma solicitação para redefinir a senha da sua conta no FeedIn.\n"
+                    f"Acesse o link abaixo (válido por 30 minutos):\n{link_recuperacao}\n\n"
+                    f"Se você não solicitou esta alteração, ignore este e-mail."
+                ),
+                html=(
+                    f"<p>Olá, <strong>{nome_usuario}</strong>!</p>"
+                    f"<p>Recebemos uma solicitação para redefinir a senha da sua conta no <strong>FeedIn</strong>.</p>"
+                    f"<p><a href=\"{link_recuperacao}\">Clique aqui para redefinir sua senha</a> (válido por 30 minutos).</p>"
+                    f"<p><small>Se você não solicitou esta alteração, ignore este e-mail.</small></p>"
+                )
+            )
+
+            try:
+                mail.send(msg)
+                current_app.logger.info(f"[CORE ESQUECI SENHA] E-mail de recuperação enviado para {user.email}")
+            except Exception as e:
+                current_app.logger.error(f"[CORE ESQUECI SENHA] Falha ao enviar e-mail para {user.email}: {e}")
 
         return redirect(url_for('login'))
 
-    # 3. Passamos o 'form' explicitamente para o Jinja não dar erro de 'undefined'
     return render_template('esqueci_senha.html', form=form)
 
 

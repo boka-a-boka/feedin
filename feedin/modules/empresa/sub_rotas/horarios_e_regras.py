@@ -41,7 +41,7 @@ from feedin.modules.empresa.models import (
 
 from feedin.models import  Local, Cargo, Taxonomia, ModulosSistema, CoreDepartamento, CoreAcaoPendente, Conexoes, AvaliacaoLocal
 
-from feedin.modules.auth.models import ModCadastroCliente, VinculoUsuarioEmpresa, ModVinculoModulo
+from feedin.modules.auth.models import ModCadastroCliente, VinculoUsuarioEmpresa, ModVinculoModulo, ModFilaAtivacaoCliente
 
 from feedin.modules.agenda.models import AghAgendamento, AghAgendamentoItem, AghAgendamentoEncerramento
 
@@ -3623,7 +3623,7 @@ def relatorio_resumo_gerencial(empresa_id):
         AghAgendamentoEncerramento, AghAgendamentoEncerramento.agendamento_item_id == AghAgendamentoItem.id
     ).filter(
         AghAgendamento.empresa_id == empresa_id,
-        AghAgendamento.status == 'concluido',
+        AghAgendamento.status.in_(['concluido', 'finalizado']),
         AghAgendamentoItem.data_hora_inicio >= inicio_dt,
         AghAgendamentoItem.data_hora_inicio <= fim_dt
     )
@@ -3632,6 +3632,19 @@ def relatorio_resumo_gerencial(empresa_id):
         query = query.filter(AghAgendamentoItem.servico_id == servico_id_filtro)
 
     resultados_brutos = query.order_by(AghAgendamentoItem.data_hora_inicio.asc()).all()
+
+    # Mapeia nomes da fila de ativação para agendamentos avulsos / balcão sem cliente vinculado
+    agendamento_ids_unicos = list(set(
+        item.agendamento_id for item, _ in resultados_brutos if getattr(item, 'agendamento_id', None)
+    ))
+    mapa_fila_balcao = {}
+    if agendamento_ids_unicos and 'ModFilaAtivacaoCliente' in globals() and hasattr(ModFilaAtivacaoCliente, 'agendamento_id'):
+        registros_fila = ModFilaAtivacaoCliente.query.filter(
+            ModFilaAtivacaoCliente.agendamento_id.in_(agendamento_ids_unicos)
+        ).order_by(ModFilaAtivacaoCliente.id.asc()).all()
+        for reg in registros_fila:
+            if reg.agendamento_id is not None and getattr(reg, 'nome', None):
+                mapa_fila_balcao[int(reg.agendamento_id)] = str(reg.nome).strip()
 
     # 📌 3. Processamento e Filtro Flexível de Profissional em Memória
     fechamento_por_pagamento = {}
@@ -3662,15 +3675,22 @@ def relatorio_resumo_gerencial(empresa_id):
                 continue
 
         agendamento = item.agendamento
+        tipo_origem = str(getattr(agendamento, 'tipo_origem', 'online') or 'online').strip().lower()
+        eh_balcao = (tipo_origem == 'manual')
 
-        # Resolução do Nome do Cliente / Beneficiario
+        # Resolução do Nome do Cliente / Beneficiario / Balcão
         beneficiario = getattr(agendamento, 'beneficiario', None)
+        cliente_obj = getattr(agendamento, 'cliente', None)
+        nome_fila = mapa_fila_balcao.get(int(item.agendamento_id)) if (eh_balcao and item.agendamento_id) else None
+
         if beneficiario and getattr(beneficiario, 'nome', None):
             nome_cliente = f"{beneficiario.nome} (Dependente)"
+        elif cliente_obj and (getattr(cliente_obj, 'nome', None) or getattr(cliente_obj, 'razao_social', None)):
+            nome_cliente = getattr(cliente_obj, 'nome', None) or getattr(cliente_obj, 'razao_social', None)
+        elif nome_fila:
+            nome_cliente = nome_fila
         else:
-            cliente_obj = getattr(agendamento, 'cliente', None)
-            nome_cliente = getattr(cliente_obj, 'nome', None) or getattr(cliente_obj, 'razao_social',
-                                                                         None) or "Titular / Cliente"
+            nome_cliente = "Cliente Avulso" if eh_balcao else "Titular / Cliente"
 
         # Serviço e Nome do Profissional
         servico_nome = item.nome_servico
@@ -3685,7 +3705,7 @@ def relatorio_resumo_gerencial(empresa_id):
         forma_pgto = (
                 getattr(encerramento, 'forma_pagamento', None) or
                 getattr(agendamento, 'forma_pagamento', None) or
-                'Não Informado'
+                ('Balcão / Não Informado' if eh_balcao else 'Não Informado')
         ).strip()
 
         if forma_pagamento_filtro != 'todos' and forma_pgto.lower() != forma_pagamento_filtro.lower():
@@ -3700,7 +3720,9 @@ def relatorio_resumo_gerencial(empresa_id):
             'servico': servico_nome,
             'profissional': prof_nome,
             'forma_pagamento': forma_pgto if forma_pgto else 'Não Informado',
-            'valor': valor_pago
+            'valor': valor_pago,
+            'tipo_origem': tipo_origem,
+            'eh_balcao': eh_balcao
         }
         lista_registros_processados.append(registro)
 
