@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-12 col-md-7 col-lg-5">
+            <div class="card border-0 shadow-sm rounded-4 overflow-hidden text-center">
+                <div class="p-4 pb-3" style="background: linear-gradient(135deg, #f8fafc 0%, #eef6ff 100%);">
+                    <span class="badge rounded-pill px-3 py-2 mb-3 fw-semibold"
+                          style="background-color: #e6f4ff; color: #0958d9; font-size: 0.78rem;">
+                        <i class="bi bi-qr-code-scan me-1"></i> Leitura de QR Code FeedIn
+                    </span>
+
+                    {# Foto de Perfil do Destinatário #}
+                    <div class="position-relative d-inline-block mb-3">
+                        <img src="{{ url_for('servir_foto_perfil', usuario_id=destinatario.id) }}"
+                             alt="Foto de {{ destinatario.username }}"
+                             class="rounded-circle border border-4 border-white shadow"
+                             style="width: 104px; height: 104px; object-fit: cover;"
+                             onerror="this.src='/static/fotos_perfil/default.jpg'">
+                    </div>
+
+                    <h4 class="fw-bold text-dark mb-1">
+                        {{ destinatario.perfil.nome_completo if (destinatario.perfil and destinatario.perfil.nome_completo) else destinatario.username }}
+                    </h4>
+                    <p class="text-muted mb-0" style="font-size: 0.92rem;">
+                        @{{ destinatario.username }}
+                    </p>
+                </div>
+
+                <div class="card-body p-4">
+                    {% if estado_conexao == 'enviada' %}
+                        <div class="alert alert-success border-0 rounded-3 text-start mb-3" style="font-size: 0.92rem;">
+                            <div class="fw-bold mb-1">
+                                <i class="bi bi-check-circle-fill me-1"></i> Solicitação de conexão enviada!
+                            </div>
+                            <span>
+                                <strong>@{{ destinatario.username }}</strong> recebeu seu pedido e precisa apenas confirmar para liberar o vínculo entre vocês.
+                            </span>
+                        </div>
+                    {% elif estado_conexao == 'ja_pendente' %}
+                        <div class="alert alert-warning border-0 rounded-3 text-start mb-3" style="font-size: 0.92rem;">
+                            <div class="fw-bold mb-1">
+                                <i class="bi bi-hourglass-split me-1"></i> Solicitação já está pendente
+                            </div>
+                            <span>
+                                Já existe um pedido em aberto entre você e <strong>@{{ destinatario.username }}</strong> aguardando aceite.
+                            </span>
+                        </div>
+                    {% elif estado_conexao == 'ja_conectado' %}
+                        <div class="alert alert-info border-0 rounded-3 text-start mb-3" style="font-size: 0.92rem;">
+                            <div class="fw-bold mb-1">
+                                <i class="bi bi-people-fill me-1"></i> Vocês já estão conectados!
+                            </div>
+                            <span>
+                                Seu vínculo com <strong>@{{ destinatario.username }}</strong> já está ativo na sua teia.
+                            </span>
+                        </div>
+                    {% elif estado_conexao == 'proprio_perfil' %}
+                        <div class="alert alert-secondary border-0 rounded-3 text-start mb-3" style="font-size: 0.92rem;">
+                            <div class="fw-bold mb-1">
+                                <i class="bi bi-person-badge me-1"></i> Este é o seu próprio QR Code
+                            </div>
+                            <span>
+                                Compartilhe este código para que outras pessoas se conectem com você.
+                            </span>
+                        </div>
+                    {% elif estado_conexao == 'aguardando_cadastro' %}
+                        <div class="alert alert-primary border-0 rounded-3 text-start mb-3" style="font-size: 0.92rem;">
+                            <div class="fw-bold mb-1">
+                                <i class="bi bi-person-plus-fill me-1"></i> Falta só criar ou acessar sua conta
+                            </div>
+                            <span>
+                                Assim que você concluir seu cadastro ou entrar, a solicitação de conexão para <strong>@{{ destinatario.username }}</strong> será enviada automaticamente.
+                            </span>
+                        </div>
+                    {% endif %}
+
+                    {# Orientação de onde encontrar depois #}
+                    <div class="bg-light rounded-3 p-3 text-start mb-4" style="font-size: 0.85rem;">
+                        <div class="fw-semibold text-dark mb-1">
+                            <i class="bi bi-compass me-1 text-primary"></i> Onde acompanhar depois?
+                        </div>
+                        <p class="text-muted mb-0">
+                            Assim que <strong>@{{ destinatario.username }}</strong> aceitar o pedido, a conexão passa a aparecer na sua lista de <strong>Conexões / Minha Teia</strong> e você também pode acessar direto pelo perfil acima.
+                        </p>
+                    </div>
+
+                    {# Ações Principais #}
+                    <div class="d-grid gap-2">
+                        {% if ja_logado %}
+                            <a href="{{ url_for('ver_perfil', usuario_id=destinatario.id) }}" class="btn btn-outline-primary rounded-pill fw-semibold">
+                                <i class="bi bi-person-circle me-1"></i> Ver perfil de @{{ destinatario.username }}
+                            </a>
+                            <a href="{{ url_for('dashboard', aba='feed') }}" class="btn btn-primary rounded-pill fw-semibold">
+                                Ir para o Feed
+                            </a>
+                        {% else %}
+                            <a href="{{ url_for('cadastro_usuario') if 'cadastro_usuario' in config else url_for('login') }}" class="btn btn-primary rounded-pill fw-semibold">
+                                Criar minha conta para conectar
+                            </a>
+                            <a href="{{ url_for('login') }}" class="btn btn-outline-secondary rounded-pill fw-semibold">
+                                Já tenho conta — Entrar
+                            </a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

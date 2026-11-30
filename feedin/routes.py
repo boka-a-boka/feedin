@@ -7124,67 +7124,29 @@ def enviar_documentos_homologacao(id_local):
 
 # CONECTAR USUÁRIOS SILENCIOSAMENTE, UTILIZANDO QR CODE "
 
-@current_app.route('/conectar/<int:id_padrinho>')
-def conectar_silencioso(id_padrinho):
-    # 1. Cria a resposta base apontando para a sua URL principal (raiz do sistema)
-    # Mudando para redirecionamento externo para garantir que bata na sua URL de produção ou homologação
-    resposta = make_response(redirect('/'))
 
-    # 2. Grava o cookie em segundo plano (válido por 30 dias)
-    # httponly=True garante segurança contra scripts maliciosos
-    resposta.set_cookie('feedin_indicador_id', str(id_padrinho), max_age=30 * 24 * 60 * 60, httponly=True)
+def _registrar_solicitacao_conexao(id_remetente, id_destinatario):
+    if not id_remetente or not id_destinatario or id_remetente == id_destinatario:
+        return False
 
-    # 3. Tratamento em tempo de execução:
-    if current_user.is_authenticated:
-        # Se o cara já está logado, a raiz '/' vai jogar ele direto para o Feed.
-        # Mas nós já podemos aproveitar este milissegundo para criar a solicitação de conexão pendente!
-        if current_user.id != id_padrinho:
-            from feedin.models import Convite  # Ou a sua tabela de conexões/solicitações pendentes
-
-            # Verifica se já não existe essa solicitação para não duplicar
-            ja_existe = Convite.query.filter_by(id_remetente=id_padrinho, id_destinatario=current_user.id).first()
-            if not ja_existe:
-                # Criamos a conexão em estado pendente. Ela vai aparecer na lista de pendências de quem exibiu o QR Code!
-                nova_solicitacao = Convite(
-                    id_remetente=id_padrinho,  # Quem exibiu o QR Code (O Artista)
-                    id_destinatario=current_user.id,  # Quem leu e já tinha o app aberto
-                    status_onboarding=True  # Flag de controle interna sua
+    try:
+        existente = Conexoes.query.filter(
+            or_(
+                and_(
+                    Conexoes.id_remetente == id_remetente,
+                    Conexoes.id_destinatario == id_destinatario
+                ),
+                and_(
+                    Conexoes.id_remetente == id_destinatario,
+                    Conexoes.id_destinatario == id_remetente
                 )
-                database.session.add(nova_solicitacao)
-                database.session.commit()
+            ),
+            Conexoes.status.in_(['pendente', 'aceito'])
+        ).first()
 
-                # O alerta normal vai disparar no feed deles na próxima requisição automática
+        if existente:
+            return False
 
-    # Se NÃO está logado, a resposta apenas segue para o '/' (que renderiza a Index).
-    # O cookie está salvo no navegador dele. O sistema continua esteticamente limpo.
-    return resposta
-
-
-@current_app.route('/convite/<int:id_padrinho>')
-def processar_convite_unificado(id_padrinho):
-    # 1. Garante que o padrinho existe
-    padrinho = Usuario.query.get_or_404(id_padrinho)
-
-    # CENÁRIO A: Usuário logado - Executa a conexão imediatamente
-    if current_user.is_authenticated:
-        if current_user.id != id_padrinho:
-            criar_conexao(id_remetente=current_user.id, id_destinatario=id_padrinho)
-        return redirect(url_for('dashboard', aba='feed'))
-
-    # CENÁRIO B: Visitante novo - Guarda o cookie e manda pro cadastro
-    resposta = make_response(redirect(url_for('cadastro_usuario')))
-    resposta.set_cookie('feedin_indicador_id', str(id_padrinho), max_age=30*24*60*60, httponly=True)
-    return resposta
-
-
-def criar_conexao(id_remetente, id_destinatario):
-    # Verifica se já não existe uma conexão pendente ou aceita para evitar duplicatas
-    existe = Conexoes.query.filter_by(
-        id_remetente=id_remetente,
-        id_destinatario=id_destinatario
-    ).first()
-
-    if not existe:
         nova_conexao = Conexoes(
             id_remetente=id_remetente,
             id_destinatario=id_destinatario,
@@ -7193,9 +7155,122 @@ def criar_conexao(id_remetente, id_destinatario):
         database.session.add(nova_conexao)
         database.session.commit()
         return True
-    return False
+    except Exception as exc:
+        database.session.rollback()
+        print(f"[ERRO QR CONEXAO] Falha ao gravar em Conexoes: {exc}")
+        return False
 
 
+def _resolver_resposta_cadastro(id_padrinho):
+    endpoint_cadastro = 'cadastro_usuario'
+    if endpoint_cadastro not in current_app.view_functions:
+        for candidato in ('auth.cadastro_usuario', 'cadastro', 'auth.cadastro', 'login'):
+            if candidato in current_app.view_functions:
+                endpoint_cadastro = candidato
+                break
+        else:
+            endpoint_cadastro = None
+
+    destino = url_for(endpoint_cadastro) if endpoint_cadastro else '/'
+    resposta = make_response(redirect(destino))
+    resposta.set_cookie(
+        'feedin_indicador_id',
+        str(id_padrinho),
+        max_age=30 * 24 * 60 * 60,
+        httponly=True,
+        samesite='Lax',
+        path='/'
+    )
+    return resposta
+
+
+@current_app.route('/conectar/<int:id_padrinho>')
+def conectar_silencioso(id_padrinho):
+    Usuario.query.get_or_404(id_padrinho)
+    resposta = make_response(redirect('/'))
+    resposta.set_cookie(
+        'feedin_indicador_id',
+        str(id_padrinho),
+        max_age=30 * 24 * 60 * 60,
+        httponly=True,
+        samesite='Lax',
+        path='/'
+    )
+
+    if current_user.is_authenticated and current_user.id != id_padrinho:
+        _registrar_solicitacao_conexao(
+            id_remetente=current_user.id,
+            id_destinatario=id_padrinho
+        )
+
+    return resposta
+
+
+@current_app.route('/convite/<int:id_padrinho>')
+def processar_convite_unificado(id_padrinho):
+    destinatario = Usuario.query.get_or_404(id_padrinho)
+
+    if current_user.is_authenticated:
+        if current_user.id == destinatario.id:
+            return render_template(
+                'qr_conexao_confirmacao.html',
+                destinatario=destinatario,
+                estado_conexao='proprio_perfil',
+                ja_logado=True
+            )
+
+        criada = _registrar_solicitacao_conexao(
+            id_remetente=current_user.id,
+            id_destinatario=destinatario.id
+        )
+
+        # Verifica se já estava aceita ou pendente caso _registrar_solicitacao_conexao tenha retornado False
+        vinculo = Conexoes.query.filter(
+            or_(
+                and_(
+                    Conexoes.id_remetente == current_user.id,
+                    Conexoes.id_destinatario == destinatario.id
+                ),
+                and_(
+                    Conexoes.id_remetente == destinatario.id,
+                    Conexoes.id_destinatario == current_user.id
+                )
+            )
+        ).order_by(Conexoes.id.desc()).first()
+
+        if criada:
+            estado_conexao = 'enviada'
+        elif vinculo and vinculo.status == 'aceito':
+            estado_conexao = 'ja_conectado'
+        else:
+            estado_conexao = 'ja_pendente'
+
+        return render_template(
+            'qr_conexao_confirmacao.html',
+            destinatario=destinatario,
+            estado_conexao=estado_conexao,
+            ja_logado=True
+        )
+
+    resposta = make_response(render_template(
+        'qr_conexao_confirmacao.html',
+        destinatario=destinatario,
+        estado_conexao='aguardando_cadastro',
+        ja_logado=False
+    ))
+    resposta.set_cookie(
+        'feedin_indicador_id',
+        str(destinatario.id),
+        max_age=30 * 24 * 60 * 60,
+        httponly=True,
+        samesite='Lax',
+        path='/'
+    )
+    return resposta
+
+
+def criar_conexao(id_remetente, id_destinatario):
+    return _registrar_solicitacao_conexao(id_remetente, id_destinatario)
 @current_app.route('/hub', methods=['GET'])  # Ou @empresa_bp.route / @main_bp.route conforme seu app
 @login_required
 def central_hub():
