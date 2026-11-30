@@ -337,7 +337,7 @@
                                     <i class="bi bi-person-plus-fill"></i> SOLICITAÇÃO
                                 </span>
                                 <small class="text-muted fw-bold" style="font-size: 0.8rem; letter-spacing: 0.3px;">
-                                    Identificações aguardando sua decision nesta memória:
+                                    Identificações aguardando sua decisão nesta memória:
                                 </small>
                             </div>
 
@@ -347,8 +347,9 @@
                                         <div class="d-flex align-items-center justify-content-between p-1" id="painel-solicitacao-timeline-{{ vinculo.id }}">
 
                                             <div class="d-flex align-items-center flex-grow-1 me-2">
-                                                {% set solicitante_vinculo = vinculo.usuario_origem if vinculo.usuario_origem is defined else (vinculo.solicitante if vinculo.solicitante is defined else vinculo.usuario) %}
-                                                <img src="{{ url_for('servir_foto_perfil', usuario_id=solicitante_vinculo.id) }}" class="rounded-circle border me-2" width="24" height="24" onerror="this.src='/static/fotos_perfil/default.jpg'">
+                                                {% set solicitante_vinculo = vinculo.usuario if vinculo.usuario is defined and vinculo.usuario else (vinculo.solicitante if vinculo.solicitante is defined else vinculo.usuario_origem) %}
+                                                {% set solicitante_id_vinculo = vinculo.usuario_id if vinculo.usuario_id is defined and vinculo.usuario_id else (solicitante_vinculo.id if solicitante_vinculo else 1) %}
+                                                <img src="{{ url_for('servir_foto_perfil', usuario_id=solicitante_id_vinculo) }}" class="rounded-circle border me-2" width="24" height="24" onerror="this.src='/static/fotos_perfil/default.jpg'">
 
                                                 <div class="d-flex align-items-center gap-2 flex-wrap">
                                                     <span class="notification-users" style="font-size: 0.85rem;">

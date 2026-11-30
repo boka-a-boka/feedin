@@ -5820,27 +5820,44 @@ def criar_postagem():
                     current_user.interesses.append(tag)
 
         # =======================================================================
-        # SEGURANÇA MÁXIMA: MARCAÇÃO DE USUÁRIOS (APENAS AMIGOS CONECTADOS)
+        # SEGURANÇA MÁXIMA: MARCAÇÃO DE USUÁRIOS (CONEXÕES ACEITAS NOS 2 SENTIDOS)
         # =======================================================================
-        pessoas_ids = request.form.get('pessoas_ids', '')
+        pessoas_ids = (request.form.get('pessoas_ids') or '').strip()
         if pessoas_ids:
             ids_p = [int(i) for i in pessoas_ids.split(',') if i.strip().isdigit()]
-            meus_amigos_ids = {amigo.id for amigo in current_user.amigos}
+
+            conectados_ids = {amigo.id for amigo in (getattr(current_user, 'amigos', None) or [])}
+
+            conexoes_aceitas = Conexoes.query.filter(
+                func.lower(Conexoes.status) == 'aceito',
+                or_(
+                    Conexoes.id_remetente == current_user.id,
+                    Conexoes.id_destinatario == current_user.id,
+                )
+            ).all()
+
+            for conn in conexoes_aceitas:
+                if conn.id_remetente == current_user.id and conn.id_destinatario:
+                    conectados_ids.add(conn.id_destinatario)
+                elif conn.id_destinatario == current_user.id and conn.id_remetente:
+                    conectados_ids.add(conn.id_remetente)
 
             for id_marcado in ids_p:
                 if id_marcado == current_user.id:
                     continue
 
-                if id_marcado in meus_amigos_ids:
+                if id_marcado in conectados_ids:
                     nova_marcacao = MarcacaoPostagem(
                         postagem_id=nova_postagem.id,
                         usuario_id=id_marcado,
+                        solicitante_id=current_user.id,
                         status='aceito',
                         criado_em=datetime.now(fuso_brasil)
                     )
                     database.session.add(nova_marcacao)
                 else:
-                    print(f"[ALERTA DE SEGURANÇA] Usuário {current_user.id} tentou marcar ID {id_marcado} sem ter amizade.")
+                    print(
+                        f"[ALERTA DE SEGURANÇA] Usuário {current_user.id} tentou marcar ID {id_marcado} sem conexão aceita.")
 
         # Commit final da transação completa
         database.session.commit()
@@ -6324,6 +6341,79 @@ def buscar_usuarios():
 
     return jsonify(resultados)
 
+@current_app.route('/postagem/<int:post_id>/solicitar-marcacao', methods=['POST'])
+@login_required
+def solicitar_marcacao_olha_eu_ali(post_id):
+    from zoneinfo import ZoneInfo
+    from feedin.models import Postagem, MarcacaoPostagem
+
+    post = Postagem.query.get_or_404(post_id)
+
+    # Se for repost, direciona a solicitação para a postagem original quando aplicável
+    alvo_id = post.id_repost_original or post.id
+    post_alvo = Postagem.query.get(alvo_id) or post
+
+    if post_alvo.id_usuario == current_user.id:
+        return jsonify({
+            'sucesso': False,
+            'mensagem': 'Esta memória já é sua.'
+        }), 400
+
+    marcacao_existente = MarcacaoPostagem.query.filter_by(
+        postagem_id=post_alvo.id,
+        usuario_id=current_user.id
+    ).first()
+
+    if marcacao_existente:
+        if marcacao_existente.status == 'aceito':
+            return jsonify({
+                'sucesso': True,
+                'status': 'aceito',
+                'mensagem': 'Você já consta nesta memória.'
+            })
+        if marcacao_existente.status == 'pendente':
+            return jsonify({
+                'sucesso': True,
+                'status': 'pendente',
+                'mensagem': 'Solicitação já enviada e aguardando aprovação.'
+            })
+
+        # Se havia sido recusada/removida anteriormente, reabre como pendente
+        marcacao_existente.status = 'pendente'
+        marcacao_existente.solicitante_id = current_user.id
+        marcacao_existente.respondido_em = None
+        marcacao_existente.criado_em = datetime.now(ZoneInfo("America/Sao_Paulo")).replace(tzinfo=None)
+        database.session.commit()
+        return jsonify({
+            'sucesso': True,
+            'status': 'pendente',
+            'mensagem': 'Solicitação enviada!'
+        })
+
+    try:
+        nova_marcacao = MarcacaoPostagem(
+            postagem_id=post_alvo.id,
+            usuario_id=current_user.id,
+            solicitante_id=current_user.id,
+            status='pendente',
+            criado_em=datetime.now(ZoneInfo("America/Sao_Paulo")).replace(tzinfo=None)
+        )
+        database.session.add(nova_marcacao)
+        database.session.commit()
+
+        return jsonify({
+            'sucesso': True,
+            'status': 'pendente',
+            'mensagem': 'Solicitação enviada para aprovação!'
+        })
+    except Exception as e:
+        database.session.rollback()
+        print(f"Erro ao salvar solicitação 'Olha eu ali': {e}")
+        return jsonify({
+            'sucesso': False,
+            'mensagem': 'Erro técnico ao registrar sua solicitação.'
+        }), 500
+
 
 # consulta que gera a visão que o empreendedor de Piracicaba precisa para tomar decisões:
 def relatorio_nicho_piracicaba():
@@ -6462,62 +6552,74 @@ def registrar_reivindicacao(local_id):
 
 @current_app.route('/postagem/<int:id_postagem>/solicitar_marcacao', methods=['POST'])
 @login_required
-@csrf.exempt
 def solicitar_marcacao(id_postagem):
     postagem = Postagem.query.get_or_404(id_postagem)
 
-    # 🛡️ TRAVA DE SEGURANÇA: O usuário não pode solicitar marcação na própria postagem/repost
+    print(
+        f"DEBUG MARCACAO SOLICITADA -> postagem.id={postagem.id} | "
+        f"usuario_id(marcado)={current_user.id} (@{current_user.username}) | "
+        f"solicitante_id(dono_post)={postagem.id_usuario}"
+    )
+
     if postagem.id_usuario == current_user.id:
         return jsonify({'status': 'error', 'message': 'Você não pode se marcar na sua própria publicação.'}), 400
 
-    # Busca se já existe um histórico de marcação (pendente, aceito ou rejeitado)
     ja_existe = MarcacaoPostagem.query.filter_by(
         postagem_id=postagem.id,
-        usuario_id=current_user.id
+        usuario_id=current_user.id,
+        solicitante_id=postagem.id_usuario
     ).first()
 
     if ja_existe:
-        # Se já estiver pendente ou aceito, não faz nada
         if ja_existe.status in ['pendente', 'aceito']:
             return jsonify({'status': 'success', 'message': 'Solicitação já enviada ou aprovada!'})
 
-        # Se estava 'rejeitado', permite que o usuário tente novamente (reseta para pendente)
+        if ja_existe.status in ['recusado', 'rejeitado']:
+            return jsonify({
+                'status': 'error',
+                'message': 'Sua solicitação para esta publicação foi recusada.'
+            }), 403
+
         ja_existe.status = 'pendente'
-        # Atualiza quem solicitou, garantindo a autoria da nova tentativa
-        ja_existe.solicitante_id = current_user.id
+        ja_existe.usuario_id = current_user.id
+        ja_existe.solicitante_id = postagem.id_usuario
     else:
-        # Criação de um registro totalmente novo
         nova_marcacao = MarcacaoPostagem(
             postagem_id=postagem.id,
             usuario_id=current_user.id,
-            solicitante_id=current_user.id,
+            solicitante_id=postagem.id_usuario,
             status='pendente'
         )
         database.session.add(nova_marcacao)
 
-    # 🔔 GERAÇÃO DA NOTIFICAÇÃO: Direcionada dinamicamente ao dono deste nível (Original ou Repost)
-    nova_notificacao = Notificacao(
-        id_usuario_destino=postagem.id_usuario,  # Quem gerou este nó (dono do repost ou autor raiz)
-        id_usuario_origem=current_user.id,  # O solicitante
+    # Notificação direcionada ao dono da publicação (postagem.id_usuario)
+    # informando que o usuário marcado (current_user.id) solicitou identificação
+    notif_existente = Notificacao.query.filter_by(
+        id_usuario_destino=postagem.id_usuario,
+        id_usuario_origem=current_user.id,
         id_postagem_referencia=postagem.id,
-        mensagem=f"@{current_user.username} solicitou identificação em sua publicação.",
         tipo='solicitacao_marcacao',
         lida=False
-    )
-    database.session.add(nova_notificacao)
+    ).first()
 
-    # Grava de forma definitiva no banco
-    database.session.commit()
+    if not notif_existente:
+        nova_notificacao = Notificacao(
+            id_usuario_destino=postagem.id_usuario,
+            id_usuario_origem=current_user.id,
+            id_postagem_referencia=postagem.id,
+            mensagem=f"@{current_user.username} solicitou identificação em sua publicação.",
+            tipo='solicitacao_marcacao',
+            lida=False
+        )
+        database.session.add(nova_notificacao)
 
-    # 🧹 LIMPEZA DE SESSÃO: Mantendo a boa prática que você implementou
-    if not ja_existe:
-        database.session.refresh(nova_marcacao)
-    else:
-        database.session.refresh(ja_existe)
-
-    database.session.refresh(nova_notificacao)
-
-    return jsonify({'status': 'success', 'message': 'Solicitação enviada!'})
+    try:
+        database.session.commit()
+        return jsonify({'status': 'success', 'message': 'Solicitação enviada!'})
+    except Exception as e:
+        database.session.rollback()
+        print(f"Erro ao salvar solicitação de marcação: {e}")
+        return jsonify({'status': 'error', 'message': 'Erro ao registrar solicitação.'}), 500
 
 
 @current_app.route('/remover_minha_marcacao/<int:id_post>', methods=['POST'])
@@ -6615,11 +6717,16 @@ def recusar_marcacao(id_marcacao):
     """O dono da postagem rejeita a solicitação de marcação.
     Apenas limpa o post, SEM quebrar a conexão (amizade) deles na Teia!"""
     from feedin import database
-    from feedin.models import MarcacaoPostagem, Notificacao
+    from feedin.models import MarcacaoPostagem, Postagem, Notificacao
 
     marcacao = database.get_or_404(MarcacaoPostagem, id_marcacao)
+    post = database.get_or_404(Postagem, marcacao.postagem_id)
 
-    # 1. Atualiza o status da marcação para recusado (ou deleta, se preferir)
+    if post.id_usuario != current_user.id:
+        flash("Você não tem permissão para gerenciar marcações nesta publicação.", "danger")
+        return redirect(url_for('dashboard'))
+
+    # 1. Atualiza o status da marcação para recusado (regra definitiva)
     marcacao.status = 'recusado'
 
     # 2. Localiza e marca a notificação de solicitação como lida para sumir do painel
