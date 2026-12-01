@@ -5524,19 +5524,37 @@ def descriptografar_cpf(cpf_banco):
     return fernet.decrypt(cpf_banco).decode()
 
 
+from urllib.parse import urlparse, urljoin
+from flask import request, current_app, flash, redirect, url_for
+from flask_login import login_required, current_user
+
+
+def _url_retorno_segura(destino_padrao):
+    ref = request.referrer
+    if not ref:
+        return destino_padrao
+
+    host_url = urlparse(request.host_url)
+    alvo = urlparse(urljoin(request.host_url, ref))
+    if alvo.scheme in ('http', 'https') and alvo.netloc == host_url.netloc:
+        return ref
+    return destino_padrao
+
+
 @current_app.route('/admin/reenviar-confirmacao/<int:usuario_id>')
 @login_required
 def admin_reenviar_confirmacao(usuario_id):
-    # Verifica se quem está logado tem permissão administrativa
+    destino = _url_retorno_segura(url_for('dashboard'))
+
     if getattr(current_user, 'nivel_acesso', 0) < 9999:
         flash('Acesso negado.', 'danger')
-        return redirect(url_for('central_hub'))
+        return redirect(destino)
 
     usuario = Usuario.query.get_or_404(usuario_id)
 
     if usuario.active:
         flash(f'O usuário {usuario.username} já está ativo no sistema.', 'info')
-        return redirect(url_for('central_hub'))
+        return redirect(destino)
 
     try:
         token = generate_confirmation_token(usuario.email)
@@ -5555,7 +5573,7 @@ def admin_reenviar_confirmacao(usuario_id):
         print(f"ERRO REENVIO E-MAIL ADMIN: {e}")
         flash(f'Erro ao enviar o e-mail: {str(e)}', 'danger')
 
-    return redirect(url_for('central_hub'))
+    return redirect(destino)
 
 
 # TODO (Carlos): MIGRAR PARA AUTH MODULE NA SEMANA QUE VEM
