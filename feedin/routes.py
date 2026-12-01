@@ -116,7 +116,7 @@ def generate_confirmation_token(email):
     serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'])
     return serializer.dumps(email, salt=current_app.config['SECURITY_PASSWORD_SALT'])
 
-def confirm_token(token, expiration=3600):
+def confirm_token(token, expiration=86400):
     serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'])
     try:
         email = serializer.loads(
@@ -5525,7 +5525,13 @@ def descriptografar_cpf(cpf_banco):
 
 
 @current_app.route('/admin/reenviar-confirmacao/<int:usuario_id>')
+@login_required
 def admin_reenviar_confirmacao(usuario_id):
+    # Verifica se quem está logado tem permissão administrativa
+    if getattr(current_user, 'nivel_acesso', 0) < 9999:
+        flash('Acesso negado.', 'danger')
+        return redirect(url_for('central_hub'))
+
     usuario = Usuario.query.get_or_404(usuario_id)
 
     if usuario.active:
@@ -5534,15 +5540,20 @@ def admin_reenviar_confirmacao(usuario_id):
 
     try:
         token = generate_confirmation_token(usuario.email)
-        link_confirmacao = url_for('confirmar_email', token=token, _external=True)
+        confirm_url = url_for('confirmar_email', token=token, _external=True)
 
-        # TODO: conectar aqui a função real de envio de e-mail do projeto
-        # enviar_email_confirmacao(usuario.email, link_confirmacao)
+        msg = Message(
+            'Confirme seu e-mail no FeedIn!',
+            sender=current_app.config.get('MAIL_USERNAME'),
+            recipients=[usuario.email]
+        )
+        msg.body = f'Olá {usuario.username}! Clique no link para ativar sua conta: {confirm_url}'
+        mail.send(msg)
 
-        print(f"Novo token gerado para {usuario.email}: {link_confirmacao}")
-        flash(f'Novo link de confirmação gerado para {usuario.email}!', 'success')
+        flash(f'Novo link de confirmação enviado com sucesso para {usuario.email}!', 'success')
     except Exception as e:
-        flash(f'Erro ao gerar/enviar o e-mail: {str(e)}', 'danger')
+        print(f"ERRO REENVIO E-MAIL ADMIN: {e}")
+        flash(f'Erro ao enviar o e-mail: {str(e)}', 'danger')
 
     return redirect(url_for('central_hub'))
 
