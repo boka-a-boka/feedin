@@ -5525,38 +5525,26 @@ def descriptografar_cpf(cpf_banco):
 
 
 @current_app.route('/admin/reenviar-confirmacao/<int:usuario_id>')
-# @login_required  <-- Descomente se usar o Flask-Login para proteger a rota
 def admin_reenviar_confirmacao(usuario_id):
-    # 1. Verifica se quem está logado é realmente admin (Regra de segurança)
-    # if current_user.nivel_acesso < 9999:
-    #     flash('Acesso negado.', 'danger')
-    #     return redirect(url_for('dashboard'))
-
     usuario = Usuario.query.get_or_404(usuario_id)
 
-    # Se o usuário já estiver ativo, não faz sentido reenviar
     if usuario.active:
         flash(f'O usuário {usuario.username} já está ativo no sistema.', 'info')
-        return redirect(url_for('central_admin'))  # Ajuste para o nome real da sua rota de admin
+        return redirect(url_for('central_hub'))
 
     try:
-        # 2. Gera o novo token (usando o método que você já tem no cadastro)
         token = generate_confirmation_token(usuario.email)
-
-        # URL que o usuário vai clicar no e-mail
         link_confirmacao = url_for('confirmar_email', token=token, _external=True)
 
-        # 3. Dispara o e-mail (Use aqui a sua função existente de envio)
-        # Exemplo hipotético:
+        # TODO: conectar aqui a função real de envio de e-mail do projeto
         # enviar_email_confirmacao(usuario.email, link_confirmacao)
 
-        print(f"Novo token gerado para {usuario.email}: {link_confirmacao}")  # Log de segurança
-
-        flash(f'Novo link de confirmação enviado com sucesso para {usuario.email}!', 'success')
+        print(f"Novo token gerado para {usuario.email}: {link_confirmacao}")
+        flash(f'Novo link de confirmação gerado para {usuario.email}!', 'success')
     except Exception as e:
-        flash(f'Erro ao enviar o e-mail: {str(e)}', 'danger')
+        flash(f'Erro ao gerar/enviar o e-mail: {str(e)}', 'danger')
 
-    return redirect(url_for('central_admin'))  # Ajuste para o nome real da sua rota de admin
+    return redirect(url_for('central_hub'))
 
 
 # TODO (Carlos): MIGRAR PARA AUTH MODULE NA SEMANA QUE VEM
