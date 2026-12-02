@@ -224,7 +224,7 @@
                 </a>
             </div>
 
-{# CARD 4: DOCUMENTAÇÃO - O Marco Final da Fase 1 #}
+            {# CARD 4: DOCUMENTAÇÃO - O Marco Final da Fase 1 #}
             {% set status_doc_atual = (ese_empresa.status_homologacao or '') | lower %}
             {% set is_doc_homologado = empresa_homologada | default(false) or (status_modulo_doc | default('') == 'sucesso') or (status_doc_atual in ['homologado', 'verificado', 'aprovado', 'concluido']) %}
             {% set is_doc_em_analise = (status_modulo_doc | default('') == 'em_analise') or (status_doc_atual in ['em_analise', 'aguardando_auditoria', 'aguardando_analise']) %}

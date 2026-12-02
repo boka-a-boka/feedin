@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta, time, date
 from feedin.modules.empresa.services.calendar_engine import popular_feriados_civis_dinamico, \
     processar_localidade_completa
 from sqlalchemy.orm import joinedload
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 # 1. METODOLOGIAS DO FLASK & EXTENSÕES
 from flask import current_app, Flask, session, redirect, url_for
@@ -2895,16 +2895,6 @@ def hub_ativacao(empresa_id):
         flash("Acesso não autorizado ou processo de reivindicação não localizado.", "danger")
         return redirect(url_for('empresa.dashboard_empresa'))
 
-    # 🛡️ VERIFICAÇÃO BLINDADA DE ACESSO PRO (Consulta direta ao banco + model)
-    modulo_pro_db = ModEmpresaModulo.query.filter_by(
-        empresa_id=empresa_id_soberano,
-        ativo=True
-    ).filter(
-        ModEmpresaModulo.modulo_slug.in_(['empresa_pro', 'empresa', 'agenda'])
-    ).first()
-
-    tem_acesso_pro = bool(ese_empresa.possui_recurso_pro() or modulo_pro_db)
-
     # ---------------------------------------------------------------------
     # 📩 BUSCA DE CONTRATOS PENDENTES COM CONVITE ACEITO (Opcional/Colaboradores)
     # ---------------------------------------------------------------------
@@ -2969,12 +2959,33 @@ def hub_ativacao(empresa_id):
         status_proc in {'homologado', 'aprovado', 'concluido'}
     )
 
-    # 🔑 LIBERAÇÃO BLINDADA DA FASE 2: Homologado OU Beta/Provisório com acesso PRO
-    liberado_fase_2 = bool(
-        empresa_homologada or
-        (status_doc in {'provisorio_beta', 'pendente'} and tem_acesso_pro) or
-        tem_acesso_pro
+    agora_utc = datetime.now(timezone.utc)
+    adesoes_ativas = ModEmpresaModulo.query.filter_by(
+        empresa_id=empresa_id_soberano,
+        ativo=True
+    ).all()
+
+    def _adesao_vigente(adesao):
+        venc = adesao.data_vencimento
+        if venc is None:
+            return True
+        if venc.tzinfo is None:
+            venc = venc.replace(tzinfo=timezone.utc)
+        return venc >= agora_utc
+
+    tem_pro_proprio_valido = any(
+        adesao.modulo_slug == 'empresa_pro' and _adesao_vigente(adesao)
+        for adesao in adesoes_ativas
     )
+
+    tem_modulo_conexo_valido = any(
+        adesao.modulo_slug in {'agenda'} and _adesao_vigente(adesao)
+        for adesao in adesoes_ativas
+    )
+
+    acesso_expandido_ativo = bool(tem_pro_proprio_valido or tem_modulo_conexo_valido)
+    liberado_fase_2 = acesso_expandido_ativo
+    tem_acesso_pro = acesso_expandido_ativo
 
     modulos_concluidos = 0
 

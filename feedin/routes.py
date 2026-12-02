@@ -4569,7 +4569,7 @@ def editar_local(local_id):
             'telefone': local.telefone,
             'email': local.email,
             'esta_ativo': local.esta_ativo,
-            'ano_displacement': local.ano_displacement,
+            'ano_displacement': local.ano_encerramento,
             'experiencia_usuario': atividade.descricao if atividade else "",
 
             # CHAVE ESTRATÉGICA: Passa um booleano para o Front-end saber
