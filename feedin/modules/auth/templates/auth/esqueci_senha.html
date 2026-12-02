@@ -1,0 +1,44 @@
+{% extends "auth/base_auth.html" %}
+
+{% block title %}Recuperar Senha | FeedIn{% endblock %}
+
+{% block content %}
+<div class="container d-flex flex-column align-items-center justify-content-center py-4">
+    <div class="mb-4 text-center">
+        <h2 class="fw-bold text-dark m-0 fs-3">Recuperar Senha</h2>
+        <p class="text-muted small mt-1 mb-0">Informe seu e-mail para receber o link de redefinição.</p>
+    </div>
+
+    <div class="card shadow-sm border-0 rounded-4 w-100 overflow-hidden" style="max-width: 440px; background-color: #ffffff;">
+        <div class="card-body p-4">
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                {% if form and form.email %}
+                    <div class="form-floating mb-3">
+                        {{ form.email(class="form-control rounded-3", placeholder="nome@exemplo.com", style="height: 58px;") }}
+                        {{ form.email.label }}
+                    </div>
+                {% else %}
+                    <div class="form-floating mb-3">
+                        <input type="email" name="email" id="email" class="form-control rounded-3" placeholder="nome@exemplo.com" style="height: 58px;" required>
+                        <label for="email">E-mail</label>
+                    </div>
+                {% endif %}
+
+                <div class="d-grid gap-2 mb-3">
+                    <button type="submit" class="btn btn-lg rounded-pill fw-bold py-3 fs-6 shadow-sm text-white" style="background-color: #dc3545; border: none;">
+                        Enviar link de recuperação
+                    </button>
+                </div>
+
+                <div class="text-center">
+                    <a href="{{ url_for('auth.login', modulo=request.args.get('modulo'), next_url=request.args.get('next_url')) }}" class="text-decoration-none small text-muted">
+                        Voltar para o login
+                    </a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
