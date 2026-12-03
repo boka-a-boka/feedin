@@ -5,7 +5,7 @@
             <h3 class="fw-bold text-primary">Sua Identidade no FeedIn 📸</h3>
             <p class="text-muted">Para começar, escolha sua melhor foto de perfil.</p>
         </div>
-        <form action="{{ url_for('upload_foto_perfil') }}" method="POST" enctype="multipart/form-data" onsubmit="disableButton()">
+        <form id="form-foto-perfil" action="{{ url_for('upload_foto_perfil') }}" method="POST" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="position-relative d-inline-block">
                 <img src="{{ url_for('servir_foto_perfil', usuario_id=current_user.id) }}"
@@ -37,6 +37,7 @@
 
         <form id="form-perfil-dados" method="POST" action="{{ url_for('editar_perfil') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="nome_completo" value="{{ current_user.perfil.nome_completo or current_user.nome or '' }}">
 
             <div class="p-3 bg-light rounded-3 mb-3" style="font-size: 0.9rem;">
                 <div class="mb-1"><strong>Nome:</strong> {{ current_user.perfil.nome_completo }}</div>
@@ -120,5 +121,44 @@ function disableButton() {
         btn.disabled = true;
         btn.innerHTML = 'Enviando... <span class="spinner-border spinner-border-sm ms-2"></span>';
     }
+}
+const formFotoPerfil = document.getElementById('form-foto-perfil');
+
+if (formFotoPerfil) {
+  formFotoPerfil.addEventListener('submit', function (e) {
+    e.preventDefault();
+    disableButton();
+    const formData = new FormData(this);
+
+    fetch(this.action || '/upload_foto_perfil', {
+      method: 'POST',
+      body: formData
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.status === 'success') {
+          const imgPerfil = document.getElementById('foto-preview-form');
+          if (imgPerfil && data.url) {
+            imgPerfil.src = `/static/fotos_perfil/${data.url}?v=${Date.now()}`;
+          }
+          window.location.reload();
+        } else {
+          const btn = document.getElementById('btn-upload-foto');
+          if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = 'Confirmar Foto <i class="bi bi-check-lg ms-2"></i>';
+          }
+          alert(data.message || 'Falha ao processar imagem de perfil');
+        }
+      })
+      .catch(() => {
+        const btn = document.getElementById('btn-upload-foto');
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = 'Confirmar Foto <i class="bi bi-check-lg ms-2"></i>';
+        }
+        alert('Erro de comunicação ao enviar a foto de perfil.');
+      });
+  });
 }
 </script>

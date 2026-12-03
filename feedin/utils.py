@@ -12,6 +12,7 @@ from unicodedata import normalize
 from sqlalchemy import func
 
 from flask import current_app, redirect, render_template, request, session, flash, send_from_directory, Blueprint, url_for
+from flask_login import current_user
 from PIL import Image, ImageOps
 from werkzeug.utils import secure_filename
 
@@ -58,6 +59,12 @@ CONFIG_IMAGENS = {
         'modulo_alvo': 'empresa',
         'subpasta': 'uploads/empresas/{empresa_id}/compliance',
         'tamanho': (1200, 1200),
+        'qualidade': 85
+    },
+    'perfil': {
+        'modulo_alvo': '..',
+        'subpasta': 'fotos_perfil',
+        'tamanho': (500, 500),
         'qualidade': 85
     },
     'empresa_fachada': {
@@ -229,6 +236,15 @@ def processar_mudanca_nivel(usuario_alvo, novo_nivel, executor=None):
         else:
             if is_periodo_beta:
                 current_app.logger.info(f"✨ MÉRITO BETA: Usuário orgânico {usuario_alvo.username} promovido a Nível 10.")
+
+    if current_user.nivel_acesso < 10:
+        sucesso_nivel, msg_nivel = processar_mudanca_nivel(
+            current_user,
+            10,
+            executor=None
+        )
+        if not sucesso_nivel:
+            print(f"⚠️ Aviso ao promover nível do usuário {current_user.id}: {msg_nivel}")
 
     if novo_nivel == 999 and is_periodo_beta:
         usuario_alvo.is_pioneiro = True

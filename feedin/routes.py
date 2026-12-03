@@ -100,6 +100,23 @@ fernet = Fernet(CHAVE_MESTRA)
 # Fuso horário padrão do sistema
 TZ_BRASIL = ZoneInfo('America/Sao_Paulo')
 
+import threading
+from flask import current_app
+
+
+def _enviar_email_em_thread(app, msg):
+    with app.app_context():
+        try:
+            mail.send(msg)
+            app.logger.info(f"[EMAIL BG] Enviado para {msg.recipients}")
+        except Exception as erro:
+            app.logger.error(f"[EMAIL BG] Falha ao enviar para {msg.recipients}: {erro}")
+
+
+def enviar_email_background(msg):
+    app_obj = current_app._get_current_object()
+    threading.Thread(target=_enviar_email_em_thread, args=(app_obj, msg), daemon=True).start()
+
 
 def apenas_admin(f):
     @wraps(f)
@@ -1047,7 +1064,7 @@ def newuser():
                 recipients=[user_para_email.email]
             )
             msg.body = f'Olá {user_para_email.username}! Clique no link para ativar sua conta: {confirm_url}'
-            mail.send(msg)
+            enviar_email_background(msg)
 
             flash(msg_flash, 'warning')
 
@@ -1058,8 +1075,8 @@ def newuser():
 
         except Exception as e:
             database.session.rollback()
-            print(f"ERRO ENVIO E-MAIL: {e}")
-            flash('Erro ao enviar e-mail de confirmação.', 'danger')
+            print(f"ERRO CADASTRO/CONFIRMACAO: {e}")
+            flash('Erro ao processar cadastro ou agendar e-mail de confirmação.', 'danger')
 
     return render_template("newuser.html", form=form_newuser, id_indicador=id_indicador_final)
 
@@ -1274,9 +1291,28 @@ def editar_perfil():
                             except Exception as e:
                                 print(f"⚠️ Erro ao deletar foto antiga: {e}")
 
+            promovido_agora = False
+            if current_user.nivel_acesso < 10:
+                sucesso_nivel, msg_nivel = processar_mudanca_nivel(
+                    current_user,
+                    10,
+                    executor=None
+                )
+                if sucesso_nivel:
+                    promovido_agora = True
+                else:
+                    print(f"⚠️ Aviso ao promover nível do usuário {current_user.id}: {msg_nivel}")
+
             # 3. COMMIT ÚNICO E ATÔMICO
             database.session.commit()
-            flash("Seus dados de perfil foram atualizados com sucesso! 🎉", "success")
+
+            if promovido_agora:
+                flash(
+                    "Perfil concluído e acesso liberado! 🎉 Apelidos, preferências e demais detalhes podem ser adicionados ou ajustados quando quiser na edição do perfil.",
+                    "success"
+                )
+            else:
+                flash("Seus dados de perfil foram atualizados com sucesso! 🎉", "success")
 
         except Exception as e:
             import traceback
@@ -1295,24 +1331,24 @@ def upload_foto_perfil():
     arquivo = request.files.get('foto_perfil')
 
     if arquivo:
-        # Chamada unificada com modulo='perfil'
-        nome_processado = salvar_imagem_modulo(arquivo, current_user.id, modulo='perfil')
+        nome_processado = salvar_imagem_modulo(arquivo, 'perfil', current_user.id)
 
         if nome_processado:
+            nome_arquivo = os.path.basename(nome_processado)
             foto_antiga = current_user.foto_perfil
-            if foto_antiga and foto_antiga != 'default.jpg':
-                import os
-                caminho_antigo = os.path.join(current_app.root_path, 'static', 'uploads', 'perfis', foto_antiga)
+
+            if foto_antiga and foto_antiga not in ('default.jpg', nome_arquivo):
+                caminho_antigo = os.path.join(current_app.root_path, 'static', 'fotos_perfil', foto_antiga)
                 if os.path.exists(caminho_antigo):
                     try:
                         os.remove(caminho_antigo)
                     except Exception as e:
                         print(f"Aviso: Falha ao remover foto de perfil antiga: {e}")
 
-            current_user.foto_perfil = nome_processado
+            current_user.foto_perfil = nome_arquivo
             database.session.commit()
 
-            return jsonify({"status": "success", "url": nome_processado}), 200
+            return jsonify({"status": "success", "url": nome_arquivo}), 200
 
     return jsonify({"status": "error", "message": "Falha ao processar imagem de perfil"}), 400
 
@@ -5566,12 +5602,12 @@ def admin_reenviar_confirmacao(usuario_id):
             recipients=[usuario.email]
         )
         msg.body = f'Olá {usuario.username}! Clique no link para ativar sua conta: {confirm_url}'
-        mail.send(msg)
+        enviar_email_background(msg)
 
         flash(f'Novo link de confirmação enviado com sucesso para {usuario.email}!', 'success')
     except Exception as e:
         print(f"ERRO REENVIO E-MAIL ADMIN: {e}")
-        flash(f'Erro ao enviar o e-mail: {str(e)}', 'danger')
+        flash(f'Erro ao agendar o e-mail: {str(e)}', 'danger')
 
     return redirect(destino)
 
