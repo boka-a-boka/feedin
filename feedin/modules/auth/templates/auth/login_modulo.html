@@ -96,6 +96,17 @@
                         <i class="bi {% if modulo_info %}{{ modulo_info.icone }}{% else %}bi-box-arrow-in-right{% endif %} me-2"></i> Entrar no Sistema
                     </button>
                 </div>
+
+                {% if mostrar_opcao_avulso %}
+                    <div style="margin-top: 20px; padding-top: 18px; border-top: 1px dashed rgba(0, 0, 0, 0.12); text-align: center;">
+                        <p class="small text-muted mb-2">
+                            Quer apenas solicitar um horário agora sem criar conta?
+                        </p>
+                        <a href="{{ url_for('agenda.pagina_agendamento_avulso') }}" class="btn btn-outline-primary w-100 py-2 fw-semibold">
+                            <i class="bi bi-calendar-plus me-1"></i> Agendamento Avulso
+                        </a>
+                    </div>
+                {% endif %}
             </form>
         </div>
     </div>

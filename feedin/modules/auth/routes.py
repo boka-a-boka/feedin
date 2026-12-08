@@ -89,13 +89,22 @@ def login():
 
     chave_autenticacao_modulo = f"autenticado_modulo_{modulo_slug}"
 
+    from flask import make_response
+    from feedin.modules.agenda.routes import aplicar_cookie_agenda_habilitado
+
+    def _resposta_pos_login(destino_url):
+        resp = make_response(redirect(destino_url))
+        if modulo_slug == 'agenda':
+            aplicar_cookie_agenda_habilitado(resp)
+        return resp
+
     # -------------------------------------------------------------------------
     # 🔑 VALIDAÇÃO SE O USUÁRIO JÁ POSSUI SESSÃO ATIVA PARA ESTE MÓDULO
     # -------------------------------------------------------------------------
     if current_user.is_authenticated:
         if session.get(chave_autenticacao_modulo) is True:
             if next_url and next_url.startswith('/') and next_url != request.path and '/login' not in next_url:
-                return redirect(next_url)
+                return _resposta_pos_login(next_url)
 
             modulo_info = ModulosSistema.query.filter_by(slug=modulo_slug, ativo=True).first()
 
@@ -103,14 +112,14 @@ def login():
                 try:
                     url_destino = url_for(modulo_info.endpoint)
                     if url_destino != request.path:
-                        return redirect(url_destino)
+                        return _resposta_pos_login(url_destino)
                 except Exception as err:
                     current_app.logger.error(f"[LOGIN] Falha ao resolver endpoint do módulo '{modulo_slug}': {err}")
 
             try:
-                return redirect(url_for(f"{modulo_slug}.dashboard_cliente"))
+                return _resposta_pos_login(url_for(f"{modulo_slug}.dashboard_cliente"))
             except Exception:
-                return redirect(url_for(f"{modulo_slug}.index"))
+                return _resposta_pos_login(url_for(f"{modulo_slug}.index"))
 
     # Atualiza o contexto da sessão para o módulo em foco
     session['modulo_slug_atual'] = modulo_slug
@@ -182,20 +191,20 @@ def login():
 
             # Redirecionamento seguro pós-login
             if next_url and next_url.startswith('/') and '/login' not in next_url:
-                return redirect(next_url)
+                return _resposta_pos_login(next_url)
 
             if modulo_info and modulo_info.endpoint:
                 try:
                     url_destino = url_for(modulo_info.endpoint)
                     if url_destino != request.path and '/hub' not in url_destino:
-                        return redirect(url_destino)
+                        return _resposta_pos_login(url_destino)
                 except Exception as err:
                     current_app.logger.error(f"⚠️ [LOGIN] Erro no endpoint ({modulo_info.endpoint}): {err}")
 
             try:
-                return redirect(url_for(f"{modulo_slug}.dashboard_cliente"))
+                return _resposta_pos_login(url_for(f"{modulo_slug}.dashboard_cliente"))
             except Exception:
-                return redirect(url_for(f"{modulo_slug}.index"))
+                return _resposta_pos_login(url_for(f"{modulo_slug}.index"))
 
         else:
             flash("E-mail ou senha incorretos. Verifique suas credenciais.", "danger")
@@ -213,12 +222,18 @@ def login():
     except Exception:
         fallback_next = url_for('central_hub')
 
+    mostrar_opcao_avulso = (
+        modulo_slug == 'agenda'
+        and request.cookies.get('feedin_agenda_habilitado') != '1'
+    )
+
     return render_template(
         'auth/login_modulo.html',
         form=form,
         next_url=next_url or fallback_next,
         modulo_slug=modulo_slug,
-        modulo_info=modulo_info
+        modulo_info=modulo_info,
+        mostrar_opcao_avulso=mostrar_opcao_avulso,
     )
 
 # =========================================================================
@@ -873,10 +888,6 @@ def injetar_contexto_plataforma():
         generos=lista_generos
     )
 
-
-# Certifique-se de ter importado EseConviteColaborador no topo do arquivo:
-# from feedin.modules.empresa.models import EseConviteColaborador
-
 @auth_bp.route('/cadastro-organico', methods=['GET', 'POST'])
 def cadastro_organico_fluxo():
     """
@@ -1324,3 +1335,9 @@ def esqueci_senha():  # <-- O nome da função precisa ser 'esqueci_senha' para 
 
     # Se for GET, renderiza a tela de solicitação/recuperação de senha
     return render_template('auth/esqueci_senha.html')
+
+    def _resposta_pos_login(destino_url):
+        resp = make_response(redirect(destino_url))
+        if modulo_slug == 'agenda':
+            aplicar_cookie_agenda_habilitado(resp)
+        return resp

@@ -3676,7 +3676,7 @@ def relatorio_resumo_gerencial(empresa_id):
 
         agendamento = item.agendamento
         tipo_origem = str(getattr(agendamento, 'tipo_origem', 'online') or 'online').strip().lower()
-        eh_balcao = (tipo_origem == 'manual')
+        eh_balcao = (tipo_origem in {'avulso', 'manual'})
 
         # Resolução do Nome do Cliente / Beneficiario / Balcão
         beneficiario = getattr(agendamento, 'beneficiario', None)

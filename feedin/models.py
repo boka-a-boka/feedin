@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone, timedelta
 from flask_login import UserMixin
 from zoneinfo import ZoneInfo
@@ -789,8 +790,11 @@ class IdentidadeCivil(database.Model):
     usuario = database.relationship('Usuario', back_populates='identidade')
 
     @staticmethod
-    def gerar_hash(cpf):
-        return hashlib.sha256(cpf.encode()).hexdigest()
+    def gerar_hash(cpf: str) -> str:
+        digitos = re.sub(r"\D", "", cpf or "")
+        if not digitos:
+            return ""
+        return hashlib.sha256(digitos.encode("utf-8")).hexdigest()
 
 
 # Tabela de ligação: Postagens <-> Taxonomia (Interesses/Tags)

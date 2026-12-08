@@ -36,7 +36,7 @@ from feedin.middlewares import empresa_acesso_required
 # 3. UTILS DO SISTEMA
 import feedin.utils as utils
 from feedin.utils import (converter_duracao_para_minutos, requer_modulo, verificar_e_atualizar_vigencia_modulo,
-                          validar_limite_modulo)
+                          validar_limite_modulo, verificar_vinculo_modulo_ativo, limpar_mascara,)
 
 # 4. 🧩 CONTRATO OFICIAL DO BLUEPRINT E QUERIES DO MÓDULO AGENDA
 # Mantido em ÚNICO local para evitar duplicidade e desconexão de rotas
@@ -550,16 +550,21 @@ def dashboard_empresa(empresa_id):
     todos_agendamentos = query_agendamentos.all()
 
     # Mapeia nomes da fila de ativação por agendamento_id para atendimentos avulsos
+    # Mapeia dados da fila de ativação por agendamento_id para atendimentos avulsos
     mapa_fila_por_agendamento = {}
     agendamento_ids_dia = [ag.id for ag in todos_agendamentos if getattr(ag, 'id', None) is not None]
-    if agendamento_ids_dia and 'ModFilaAtivacaoCliente' in globals() and hasattr(ModFilaAtivacaoCliente, 'agendamento_id'):
+    if agendamento_ids_dia and 'ModFilaAtivacaoCliente' in globals() and hasattr(ModFilaAtivacaoCliente,
+                                                                                 'agendamento_id'):
         try:
             registros_fila = ModFilaAtivacaoCliente.query.filter(
                 ModFilaAtivacaoCliente.agendamento_id.in_(agendamento_ids_dia)
             ).order_by(ModFilaAtivacaoCliente.id.asc()).all()
             for reg_fila in registros_fila:
-                if reg_fila.agendamento_id is not None and getattr(reg_fila, 'nome', None):
-                    mapa_fila_por_agendamento[int(reg_fila.agendamento_id)] = str(reg_fila.nome).strip()
+                if reg_fila.agendamento_id is not None:
+                    mapa_fila_por_agendamento[int(reg_fila.agendamento_id)] = {
+                        'nome': str(reg_fila.nome).strip() if getattr(reg_fila, 'nome', None) else None,
+                        'whatsapp': str(reg_fila.whatsapp).strip() if getattr(reg_fila, 'whatsapp', None) else None,
+                    }
         except Exception as e:
             print(f"⚠️ [DASHBOARD AVULSO] Erro ao buscar ModFilaAtivacaoCliente: {e}")
 
@@ -618,8 +623,13 @@ def dashboard_empresa(empresa_id):
                 beneficiario_uuid_real = str(beneficiario_uuid_real).strip()
 
         tipo_origem_ag = str(getattr(item, 'tipo_origem', '') or '').strip().lower()
-        eh_avulso = (tipo_origem_ag == 'manual' and not cliente_uuid_real)
-        nome_fila_avulso = mapa_fila_por_agendamento.get(int(item.id)) if (eh_avulso and getattr(item, 'id', None) is not None) else None
+        eh_avulso = (tipo_origem_ag in {'avulso', 'manual'} and not cliente_uuid_real)
+        info_fila_avulso = (
+            mapa_fila_por_agendamento.get(int(item.id))
+            if (eh_avulso and getattr(item, 'id', None) is not None)
+            else None
+        )
+        nome_fila_avulso = info_fila_avulso.get('nome') if info_fila_avulso else None
 
         nome_cliente = "Cliente Avulso"
         if cliente_obj:
@@ -693,6 +703,8 @@ def dashboard_empresa(empresa_id):
                     getattr(cliente_obj, 'celular', None) or
                     getattr(cliente_obj, 'telefone', None)
             )
+        elif info_fila_avulso and info_fila_avulso.get('whatsapp'):
+            whatsapp_cliente = info_fila_avulso.get('whatsapp')
 
         if getattr(item, 'itens', None) and len(item.itens) > 0:
             itens_ordenados = sorted(item.itens, key=lambda x: getattr(x, 'ordem_execucao', 1))
@@ -9599,16 +9611,16 @@ def painel_indicadores_desempenho(empresa_id):
     for item in itens_brutos:
         ag_obj = getattr(item, 'agendamento', None)
         tipo_origem = str(getattr(ag_obj, 'tipo_origem', 'online') or 'online').strip().lower()
-        eh_balcao = (tipo_origem == 'manual')
+        eh_balcao = (tipo_origem in {'avulso', 'manual'})
         if eh_balcao:
             total_balcao += 1
 
         cliente_obj = getattr(ag_obj, 'cliente', None)
         nome_cliente = (
-            getattr(cliente_obj, 'nome', None)
-            or getattr(cliente_obj, 'razao_social', None)
-            or (mapa_fila_balcao.get(int(item.agendamento_id)) if (eh_balcao and item.agendamento_id) else None)
-            or ("Cliente Avulso" if eh_balcao else "Cliente")
+                getattr(cliente_obj, 'nome', None)
+                or getattr(cliente_obj, 'razao_social', None)
+                or (mapa_fila_balcao.get(int(item.agendamento_id)) if (eh_balcao and item.agendamento_id) else None)
+                or ("Cliente Avulso" if eh_balcao else "Cliente")
         )
 
         is_concluido = item.status_item in ['finalizado', 'concluido', 'concluído']
@@ -10551,3 +10563,693 @@ def ajuda_colaborador():
 
     return render_template('agenda/ajuda_colaborador.html')
 
+
+def _montar_catalogo_empresas_avulso(empresas_ordenadas):
+    """
+    Monta o catálogo JSON-serializável de serviços (EseServicoOferecido),
+    habilidades (EseColaboradorServicoHabilidade) e profissionais ativos
+    (ColaboradorContrato) para cada EseEmpresa.
+    """
+    catalogo = {}
+    if not empresas_ordenadas:
+        return catalogo
+
+    empresa_ids = [emp.id for emp in empresas_ordenadas if emp.id is not None]
+    local_ids = {emp.local_id for emp in empresas_ordenadas if getattr(emp, 'local_id', None) is not None}
+    ids_ref = set(empresa_ids) | local_ids
+
+    for emp in empresas_ordenadas:
+        catalogo[str(emp.id)] = {"servicos": [], "profissionais": []}
+
+    # 1. Serviços customizados em EseServicoOferecido
+    servicos_por_empresa = {emp_id: [] for emp_id in empresa_ids}
+    mapa_emp_por_local = {
+        emp.local_id: emp.id
+        for emp in empresas_ordenadas
+        if getattr(emp, 'local_id', None) is not None
+    }
+
+    servicos_query = (
+        EseServicoOferecido.query.filter(
+            EseServicoOferecido.empresa_id.in_(ids_ref)
+        )
+        .order_by(
+            EseServicoOferecido.grupo.asc().nullslast(),
+            EseServicoOferecido.id.asc(),
+        )
+        .all()
+    )
+
+    todos_servico_ids = []
+    for srv in servicos_query:
+        emp_destino = srv.empresa_id if srv.empresa_id in servicos_por_empresa else mapa_emp_por_local.get(srv.empresa_id)
+        if emp_destino is None:
+            continue
+
+        todos_servico_ids.append(srv.id)
+        servicos_por_empresa[emp_destino].append(
+            {
+                "id": srv.id,
+                "nome": srv.nome,
+                "duracao_minutos": int(srv.duracao_em_minutos or 30),
+                "preco": float(srv.preco or 0.0),
+                "servicos_ids_habilitados": [],
+            }
+        )
+
+    # 2. Profissionais ativos em ColaboradorContrato
+    contratos_por_empresa = {emp_id: [] for emp_id in empresa_ids}
+    todos_contrato_ids = []
+
+    contratos = (
+        ColaboradorContrato.query.filter(
+            ColaboradorContrato.id_local.in_(ids_ref),
+            ColaboradorContrato.status_profissional == 'ativo',
+            ColaboradorContrato.data_desligamento.is_(None),
+        )
+        .all()
+    )
+
+    for c in contratos:
+        emp_destino = c.id_local if c.id_local in contratos_por_empresa else mapa_emp_por_local.get(c.id_local)
+        if emp_destino is None:
+            continue
+
+        todos_contrato_ids.append(c.id)
+        nome_prof = (
+            getattr(c, "nome_exibicao_pwa_efetivo", None)
+            or getattr(c, "nome", None)
+            or f"Profissional #{c.id}"
+        )
+        contratos_por_empresa[emp_destino].append(
+            {
+                "id": str(c.id),
+                "contrato_id_int": c.id,
+                "nome": nome_prof,
+                "cargo": getattr(c, "cargo_formatado", None) or "Especialista",
+                "servicos_ids": [],
+            }
+        )
+
+    # 3. Matriz N:N de habilidades em EseColaboradorServicoHabilidade
+    habilidades_por_contrato = {}
+    habilidades_por_servico = {}
+    if todos_contrato_ids and todos_servico_ids:
+        habilidades = EseColaboradorServicoHabilidade.query.filter(
+            EseColaboradorServicoHabilidade.contrato_id.in_(todos_contrato_ids),
+            EseColaboradorServicoHabilidade.servico_oferecido_id.in_(todos_servico_ids),
+        ).all()
+
+        for hab in habilidades:
+            habilidades_por_contrato.setdefault(hab.contrato_id, set()).add(hab.servico_oferecido_id)
+            habilidades_por_servico.setdefault(hab.servico_oferecido_id, set()).add(str(hab.contrato_id))
+
+    # 4. Consolida serviços e profissionais por empresa.id
+    for emp in empresas_ordenadas:
+        emp_key = str(emp.id)
+        servs_emp = servicos_por_empresa.get(emp.id, [])
+        profs_emp = contratos_por_empresa.get(emp.id, [])
+
+        # Deduplica serviços por id
+        vistos_srv = set()
+        servs_final = []
+        for s in servs_emp:
+            if s["id"] in vistos_srv:
+                continue
+            vistos_srv.add(s["id"])
+            s["profissionais_ids"] = sorted(habilidades_por_servico.get(s["id"], set()))
+            servs_final.append(s)
+
+        # Deduplica profissionais por id
+        vistos_prof = set()
+        profs_final = []
+        for p in profs_emp:
+            if p["id"] in vistos_prof:
+                continue
+            vistos_prof.add(p["id"])
+            p["servicos_ids"] = sorted(habilidades_por_contrato.get(p["contrato_id_int"], set()))
+            profs_final.append(
+                {
+                    "id": p["id"],
+                    "nome": p["nome"],
+                    "cargo": p["cargo"],
+                    "servicos_ids": p["servicos_ids"],
+                }
+            )
+
+        catalogo[emp_key] = {
+            "servicos": servs_final,
+            "profissionais": profs_final,
+        }
+
+    return catalogo
+
+
+@agenda_bp.route('/avulso', methods=['GET'])
+def pagina_agendamento_avulso():
+    empresas_ordenadas = _listar_empresas_agenda_ordenadas()
+    catalogo_empresas_avulso = _montar_catalogo_empresas_avulso(empresas_ordenadas)
+
+    cpf_param = limpar_mascara(request.args.get('cpf')) or ''
+    dados_solicitante = None
+
+    if len(cpf_param) == 11:
+        cpf_hash = IdentidadeCivil.gerar_hash(cpf_param)
+        registro_fila = (
+            ModFilaAtivacaoCliente.query
+            .filter(ModFilaAtivacaoCliente.cpf_hash == cpf_hash)
+            .order_by(ModFilaAtivacaoCliente.id.desc())
+            .first()
+        )
+        dados_solicitante = {
+            'cpf': cpf_param,
+            'nome': (registro_fila.nome or '').strip() if registro_fila else None,
+            'whatsapp': limpar_mascara(registro_fila.whatsapp) if (registro_fila and registro_fila.whatsapp) else None,
+            'email': (registro_fila.email or '').strip().lower() if (registro_fila and registro_fila.email) else None,
+        }
+
+    return render_template(
+        'agenda/agendamento_avulso.html',
+        empresas=empresas_ordenadas,
+        catalogo_empresas_avulso=catalogo_empresas_avulso,
+        concluido=False,
+        agendamento=None,
+        total_avulsos=0,
+        dados_solicitante=dados_solicitante,
+        link_ativacao=None,
+    )
+
+@agenda_bp.route('/avulso/agendar', methods=['POST'])
+def criar_agendamento_avulso():
+    cpf_digitos = limpar_mascara(request.form.get('cpf')) or ''
+    cpf_hash = IdentidadeCivil.gerar_hash(cpf_digitos) if len(cpf_digitos) == 11 else ''
+
+    empresa_id = request.form.get('empresa_id', type=int)
+    prof_selecionado_raw = (request.form.get('id_profissional') or '').strip()
+    data_hora_str = (request.form.get('data_hora_atendimento') or '').strip()
+    preco_form = request.form.get('preco_cobrado', type=float)
+    acao_existente = (request.form.get('acao_agendamento_existente') or '').strip().lower()
+
+    if not cpf_hash or not empresa_id or not data_hora_str:
+        flash("Informe um CPF válido, a empresa e a data/hora do atendimento.", "warning")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    empresa_ese = (
+        EseEmpresa.query.join(
+            ModEmpresaModulo,
+            ModEmpresaModulo.empresa_id == EseEmpresa.id,
+        )
+        .filter(
+            EseEmpresa.id == empresa_id,
+            ModEmpresaModulo.modulo_slug == 'agenda',
+            ModEmpresaModulo.ativo.is_(True),
+            ModEmpresaModulo.status_homologacao.notin_(['bloqueado', 'cancelado']),
+        )
+        .first()
+    )
+    if not empresa_ese:
+        flash("Empresa selecionada não encontrada ou sem acesso ao módulo Agenda.", "warning")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    id_ref_local = empresa_ese.local_id or empresa_ese.id
+
+    # 1. Se já possui vínculo ativo no módulo Agenda, grava o cookie e direciona para a entrada padrão
+    if verificar_vinculo_modulo_ativo(cpf_hash, 'agenda'):
+        flash("Seu CPF já possui vínculo ativo com o módulo Agenda.", "info")
+        resp = make_response(redirect(url_for('agenda.index_agenda')))
+        return aplicar_cookie_agenda_habilitado(resp)
+
+    # 2. Histórico do cpf_hash na fila de ativação
+    registro_fila = (
+        ModFilaAtivacaoCliente.query
+        .filter(ModFilaAtivacaoCliente.cpf_hash == cpf_hash)
+        .order_by(ModFilaAtivacaoCliente.id.desc())
+        .first()
+    )
+
+    nome_cli = (request.form.get('nome') or (registro_fila.nome if registro_fila else '') or '').strip()
+    whatsapp_cli = limpar_mascara(request.form.get('whatsapp') or (registro_fila.whatsapp if registro_fila else '') or '') or ''
+    email_cli = ((request.form.get('email') or (registro_fila.email if registro_fila else '') or '').strip().lower() or None)
+
+    if not nome_cli or not whatsapp_cli:
+        flash("Preencha nome completo e WhatsApp para concluir o agendamento.", "warning")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    ag_aberto_obj = None
+    if registro_fila and registro_fila.agendamento_id:
+        ag_cand = AghAgendamento.query.get(registro_fila.agendamento_id)
+        if ag_cand and (ag_cand.status or '').lower() in {'confirmado', 'pendente', 'agendado'}:
+            ag_aberto_obj = ag_cand
+
+    if ag_aberto_obj and acao_existente not in {'reagendar', 'novo'}:
+        empresas_ordenadas = _listar_empresas_agenda_ordenadas()
+        catalogo_empresas_avulso = _montar_catalogo_empresas_avulso(empresas_ordenadas)
+        return render_template(
+            'agenda/agendamento_avulso.html',
+            empresas=empresas_ordenadas,
+            catalogo_empresas_avulso=catalogo_empresas_avulso,
+            concluido=False,
+            agendamento=None,
+            total_avulsos=0,
+            dados_solicitante={
+                'cpf': cpf_digitos,
+                'nome': nome_cli,
+                'whatsapp': whatsapp_cli,
+                'email': email_cli,
+            },
+            agendamento_aberto={
+                'fila_id': registro_fila.id,
+                'agendamento_id': ag_aberto_obj.id,
+                'data_hora': ag_aberto_obj.data_hora_inicio.strftime('%d/%m/%Y às %H:%M') if ag_aberto_obj.data_hora_inicio else '',
+                'status': ag_aberto_obj.status,
+            },
+            link_ativacao=None,
+        )
+
+    try:
+        data_inicio = datetime.strptime(data_hora_str, "%Y-%m-%d %H:%M")
+    except ValueError:
+        flash("Formato de data e hora inválido. Use AAAA-MM-DD HH:MM.", "danger")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    agora_local = datetime.now(ZoneInfo('America/Sao_Paulo')).replace(tzinfo=None)
+    if data_inicio.date() == agora_local.date() and data_inicio < agora_local:
+        flash("Não é permitido agendar em um horário que já passou no dia de hoje.", "danger")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    fechado, _ = _verificar_fechamento_data_balcao(id_ref_local, data_inicio.date())
+    if fechado:
+        flash("A data selecionada não está disponível para agendamento.", "warning")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    raw_servicos = request.form.getlist('id_servico[]') or request.form.getlist('id_servico')
+    servico_ids = []
+    for item in raw_servicos:
+        if isinstance(item, str) and ',' in item:
+            servico_ids.extend([int(x.strip()) for x in item.split(',') if x.strip().isdigit()])
+        elif str(item).isdigit():
+            servico_ids.append(int(item))
+
+    contrato_preferencial = None
+    if prof_selecionado_raw:
+        contratos_empresa = ColaboradorContrato.query.filter(
+            ColaboradorContrato.id_local == id_ref_local,
+            ColaboradorContrato.status_profissional == 'ativo',
+            ColaboradorContrato.data_desligamento.is_(None),
+        ).all()
+        alvo = prof_selecionado_raw.lower()
+        for c in contratos_empresa:
+            if alvo in {
+                str(c.id or '').strip().lower(),
+                str(c.id_cadastro_cliente or '').strip().lower(),
+                str(c.id_usuario or '').strip().lower(),
+            }:
+                contrato_preferencial = c
+                break
+
+    servicos_sel, duracao_calculada, preco_composicao = _calcular_composicao_servicos_balcao(
+        empresa_id=id_ref_local,
+        servico_ids=servico_ids,
+        valor_fallback=preco_form,
+    )
+    duracao_fallback = request.form.get('duracao_servico', type=int) or duracao_calculada or 60
+    preco_fallback = preco_form if (preco_form is not None and preco_form > 0) else preco_composicao
+
+    itens_planejados, data_hora_fim_total, preco_total = _montar_plano_atendimento_balcao(
+        empresa_id=id_ref_local,
+        data_inicio=data_inicio,
+        servicos_sel=servicos_sel,
+        duracao_fallback=duracao_fallback,
+        preco_fallback=preco_fallback,
+        contrato_preferencial=contrato_preferencial,
+    )
+
+    if not itens_planejados or any(item['contrato_id'] is None for item in itens_planejados):
+        flash("Não há profissional disponível para este horário.", "danger")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    itens_pendentes = [item for item in itens_planejados if item['status_item'] != 'confirmado']
+    if itens_pendentes and len(itens_planejados) > 1:
+        flash("Não foi possível confirmar a sequência de serviços neste horário.", "danger")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+    for item in itens_pendentes:
+        item['status_item'] = 'confirmado'
+
+    preco_cobrado_final = preco_total if preco_total > 0 else float(preco_form or 0.0)
+
+    try:
+        novo_agendamento = AghAgendamento(
+            empresa_id=id_ref_local,
+            cliente_id=None,
+            beneficiario_id=None,
+            valor_total=preco_cobrado_final,
+            data_hora_inicio=data_inicio,
+            data_hora_fim=data_hora_fim_total,
+            status='confirmado',
+            tipo_origem='avulso',
+        )
+        db.session.add(novo_agendamento)
+        db.session.flush()
+
+        for item in itens_planejados:
+            novo_item = AghAgendamentoItem(
+                agendamento_id=novo_agendamento.id,
+                servico_id=item['servico_id'],
+                colaborador_id_contrato=str(item['contrato_id']),
+                ordem_execucao=item['ordem_execucao'],
+                duracao_minutos=int(item['duracao_minutos']),
+                data_hora_inicio=item['inicio'],
+                data_hora_fim=item['fim'],
+                preco_unitario=item['preco_unitario'],
+                status_item=item['status_item'],
+            )
+            db.session.add(novo_item)
+
+        agora_utc = datetime.now(timezone.utc)
+        if ag_aberto_obj and acao_existente == 'reagendar':
+            AghAgendamentoItem.query.filter_by(agendamento_id=ag_aberto_obj.id).delete()
+            db.session.delete(ag_aberto_obj)
+
+            registro_fila.nome = nome_cli
+            registro_fila.whatsapp = whatsapp_cli
+            if email_cli:
+                registro_fila.email = email_cli
+            registro_fila.agendamento_id = novo_agendamento.id
+            registro_fila.ultimo_agendamento_avulso_em = agora_utc
+            registro_fila.data_disparo = agora_utc
+            registro_fila.data_expiracao = agora_utc + timedelta(hours=24)
+            total_avulsos = int(registro_fila.qtd_agendamentos_avulsos or 1)
+        else:
+            qtd_anterior = int(registro_fila.qtd_agendamentos_avulsos or 0) if registro_fila else 0
+            total_avulsos = qtd_anterior + 1
+            novo_fila = ModFilaAtivacaoCliente(
+                cpf_hash=cpf_hash,
+                agendamento_id=novo_agendamento.id,
+                nome=nome_cli,
+                whatsapp=whatsapp_cli,
+                email=email_cli,
+                qtd_agendamentos_avulsos=total_avulsos,
+                ultimo_agendamento_avulso_em=agora_utc,
+                data_disparo=agora_utc,
+                data_expiracao=agora_utc + timedelta(hours=24),
+                data_tentativa_abertura=None,
+            )
+            db.session.add(novo_fila)
+
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        flash("Não foi possível salvar o agendamento avulso. Tente novamente.", "danger")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    dados_solicitante = {
+        'nome': nome_cli,
+        'whatsapp': whatsapp_cli,
+        'email': email_cli,
+    }
+
+    link_ativacao = url_for('agenda.index_agenda')
+    empresas_ordenadas = _listar_empresas_agenda_ordenadas()
+    catalogo_empresas_avulso = _montar_catalogo_empresas_avulso(empresas_ordenadas)
+
+    return render_template(
+        'agenda/agendamento_avulso.html',
+        empresas=empresas_ordenadas,
+        catalogo_empresas_avulso=catalogo_empresas_avulso,
+        concluido=True,
+        agendamento=novo_agendamento,
+        total_avulsos=total_avulsos,
+        dados_solicitante=dados_solicitante,
+        link_ativacao=link_ativacao,
+    )
+
+from sqlalchemy import text
+
+def _consolidar_interesses_cliente(cliente_uuid: str, taxonomia_ids: list[int], origem: str = "agendamento") -> None:
+    """Insere interesses em mod_cliente_interesses evitando duplicidade por (mod_cliente_id, taxonomia_id)."""
+    if not cliente_uuid or not taxonomia_ids:
+        return
+
+    ids_unicos = sorted({int(t_id) for t_id in taxonomia_ids if t_id is not None})
+    for tax_id in ids_unicos:
+        existe = db.session.execute(
+            text(
+                """
+                SELECT 1
+                FROM mod_cliente_interesses
+                WHERE mod_cliente_id = :cli_id AND taxonomia_id = :tax_id
+                LIMIT 1
+                """
+            ),
+            {"cli_id": cliente_uuid, "tax_id": tax_id},
+        ).fetchone()
+
+        if not existe:
+            db.session.execute(
+                text(
+                    """
+                    INSERT INTO mod_cliente_interesses (mod_cliente_id, taxonomia_id, origem_consumo, criado_em)
+                    VALUES (:cli_id, :tax_id, :origem, :criado_em)
+                    """
+                ),
+                {
+                    "cli_id": cliente_uuid,
+                    "tax_id": tax_id,
+                    "origem": origem,
+                    "criado_em": datetime.now(timezone.utc),
+                },
+            )
+
+
+import re
+import uuid
+from datetime import datetime, timezone
+from flask import current_app, flash, redirect, render_template, request, url_for
+from werkzeug.security import generate_password_hash
+
+
+def _gerar_username_modulo_unico(base_nome: str, cpf_hash: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "", (base_nome or "cli").lower())[:12] or "cli"
+    sufixo = (cpf_hash or uuid.uuid4().hex)[:8]
+    candidato = f"{slug}_{sufixo}"[:50]
+    contador = 1
+    atual = candidato
+    while ModCadastroCliente.query.filter_by(username_modulo=atual).first() is not None:
+        atual = f"{candidato[:44]}_{contador}"
+        contador += 1
+    return atual
+
+
+@agenda_bp.route('/avulso/ativar/<int:fila_id>', methods=['GET', 'POST'])
+def ativar_conta_avulsa(fila_id: int):
+    registro_fila = db.session.get(ModFilaAtivacaoCliente, fila_id)
+    if not registro_fila:
+        flash("Link de ativação não encontrado ou já processado.", "warning")
+        return redirect(url_for('agenda.pagina_agendamento_avulso'))
+
+    agora_utc = datetime.now(timezone.utc)
+    if registro_fila.data_tentativa_abertura is None:
+        registro_fila.data_tentativa_abertura = agora_utc
+
+    if request.method == 'GET':
+        db.session.commit()
+        return render_template(
+            'agenda/ativar_conta_avulsa.html',
+            fila=registro_fila,
+        )
+
+    cpf_digitos = re.sub(r'\D', '', request.form.get('cpf') or '')
+    if len(cpf_digitos) != 11:
+        flash("Informe um CPF válido com 11 dígitos.", "warning")
+        return render_template('agenda/ativar_conta_avulsa.html', fila=registro_fila)
+
+    cpf_hash = IdentidadeCivil.gerar_hash(cpf_digitos)
+    if registro_fila.cpf_hash and registro_fila.cpf_hash != cpf_hash:
+        flash("O CPF informado não corresponde a este link de ativação.", "danger")
+        return render_template('agenda/ativar_conta_avulsa.html', fila=registro_fila)
+
+    nome_oficial = (request.form.get('nome') or registro_fila.nome or '').strip()
+    whatsapp_oficial = re.sub(r'\D', '', request.form.get('whatsapp') or registro_fila.whatsapp or '')
+    email_oficial = ((request.form.get('email') or registro_fila.email or '').strip().lower())
+    senha_raw = (request.form.get('senha') or '').strip()
+
+    if not nome_oficial or not email_oficial:
+        flash("Nome completo e e-mail são obrigatórios para ativar sua conta no módulo Agenda.", "warning")
+        return render_template('agenda/ativar_conta_avulsa.html', fila=registro_fila)
+
+    cliente_mod = ModCadastroCliente.query.filter_by(cpf_hash=cpf_hash).first()
+    if not cliente_mod:
+        cliente_mod = ModCadastroCliente.query.filter_by(email=email_oficial).first()
+
+    if not cliente_mod:
+        if not senha_raw:
+            flash("Defina uma senha para concluir a ativação do seu acesso.", "warning")
+            return render_template('agenda/ativar_conta_avulsa.html', fila=registro_fila)
+
+        identidade = IdentidadeCivil.query.filter_by(cpf_hash=cpf_hash).first()
+        usuario_core = identidade.usuario if (identidade and identidade.usuario) else None
+
+        cliente_mod = ModCadastroCliente(
+            id=str(uuid.uuid4()),
+            usuario_id=usuario_core.id if usuario_core else None,
+            nome=nome_oficial,
+            email=email_oficial,
+            whatsapp=whatsapp_oficial,
+            username_modulo=_gerar_username_modulo_unico(nome_oficial, cpf_hash),
+            senha_hash=generate_password_hash(senha_raw),
+            status_conta='ativo',
+        )
+        cliente_mod.cpf = cpf_digitos
+        db.session.add(cliente_mod)
+        db.session.flush()
+    else:
+        cliente_mod.nome = nome_oficial
+        cliente_mod.whatsapp = whatsapp_oficial
+        if not cliente_mod.email:
+            cliente_mod.email = email_oficial
+        if not cliente_mod.cpf_encrypted or cliente_mod.cpf_hash != cpf_hash:
+            cliente_mod.cpf = cpf_digitos
+        if senha_raw:
+            cliente_mod.senha_hash = generate_password_hash(senha_raw)
+        cliente_mod.status_conta = 'ativo'
+
+    cliente_uuid = str(cliente_mod.id)
+
+    # 1. Garante vínculo ativo do módulo Agenda na ModVinculoModulo
+    vinculo = verificar_vinculo_modulo_ativo(cpf_hash, 'agenda')
+    if not vinculo:
+        vinculo_existente = (
+            ModVinculoModulo.query.filter(
+                ModVinculoModulo.cpf_hash == cpf_hash,
+                ModVinculoModulo.modulo_slug == 'agenda',
+            )
+            .order_by(ModVinculoModulo.id.desc())
+            .first()
+        )
+        if vinculo_existente:
+            vinculo_existente.ativo = True
+            if not vinculo_existente.email_customizado:
+                vinculo_existente.email_customizado = email_oficial
+        else:
+            db.session.add(
+                ModVinculoModulo(
+                    cpf_hash=cpf_hash,
+                    modulo_slug='agenda',
+                    local_id=None,
+                    email_customizado=email_oficial,
+                    ativo=True,
+                )
+            )
+
+    # 2. Associa o agendamento avulso da fila ao perfil char(36)
+    if registro_fila.agendamento_id:
+        ag = db.session.get(AghAgendamento, registro_fila.agendamento_id)
+        if ag and ag.cliente_id is None:
+            ag.cliente_id = cliente_uuid
+
+    # 3. Consolida interesses em mod_cliente_interesses sem duplicar
+    taxonomia_ids = [
+        int(t) for t in (request.form.getlist('taxonomia_id') or request.form.getlist('taxonomia_id[]'))
+        if str(t).isdigit()
+    ]
+    _consolidar_interesses_cliente(cliente_uuid=cliente_uuid, taxonomia_ids=taxonomia_ids, origem='agendamento')
+
+    # 4. Retira o registro da fila de trânsito
+    db.session.delete(registro_fila)
+    db.session.commit()
+
+    flash("Conta ativada com sucesso! Agora você já utiliza o módulo Agenda completo.", "success")
+    return redirect(url_for('agenda.dashboard_cliente'))
+
+def _listar_empresas_agenda_ordenadas():
+    return (
+        EseEmpresa.query.join(
+            ModEmpresaModulo,
+            ModEmpresaModulo.empresa_id == EseEmpresa.id,
+        )
+        .filter(
+            ModEmpresaModulo.modulo_slug == 'agenda',
+            ModEmpresaModulo.ativo.is_(True),
+            ModEmpresaModulo.status_homologacao.notin_(['bloqueado', 'cancelado']),
+        )
+        .order_by(EseEmpresa.nome.asc())
+        .all()
+    )
+
+
+@agenda_bp.route('/avulso/verificar-cpf', methods=['GET'])
+def verificar_cpf_avulso():
+    cpf_limpo = limpar_mascara(request.args.get('cpf')) or ''
+    if len(cpf_limpo) != 11:
+        return jsonify({
+            'sucesso': True,
+            'vinculado_agenda': False,
+            'dados_solicitante': None,
+            'agendamento_aberto': None,
+        }), 200
+
+    cpf_hash = IdentidadeCivil.gerar_hash(cpf_limpo)
+    if verificar_vinculo_modulo_ativo(cpf_hash, 'agenda'):
+        resp = make_response(
+            jsonify({
+                'sucesso': True,
+                'vinculado_agenda': True,
+                'redirect_url': url_for('agenda.index_agenda'),
+            }),
+            200,
+        )
+        return aplicar_cookie_agenda_habilitado(resp)
+
+    registro_fila = (
+        ModFilaAtivacaoCliente.query
+        .filter(ModFilaAtivacaoCliente.cpf_hash == cpf_hash)
+        .order_by(ModFilaAtivacaoCliente.id.desc())
+        .first()
+    )
+
+    dados_solicitante = None
+    agendamento_aberto = None
+
+    if registro_fila:
+        dados_solicitante = {
+            'nome': (registro_fila.nome or '').strip() or None,
+            'whatsapp': limpar_mascara(registro_fila.whatsapp) or None,
+            'email': (registro_fila.email or '').strip().lower() or None,
+        }
+
+        if registro_fila.agendamento_id:
+            ag_existente = db.session.get(AghAgendamento, registro_fila.agendamento_id)
+            if ag_existente and (ag_existente.status or '').lower() in {'confirmado', 'pendente', 'agendado'}:
+                agendamento_aberto = {
+                    'fila_id': registro_fila.id,
+                    'agendamento_id': ag_existente.id,
+                    'data_hora': ag_existente.data_hora_inicio.strftime('%d/%m/%Y às %H:%M') if ag_existente.data_hora_inicio else '',
+                    'status': ag_existente.status,
+                }
+
+    return jsonify({
+        'sucesso': True,
+        'vinculado_agenda': False,
+        'dados_solicitante': dados_solicitante,
+        'agendamento_aberto': agendamento_aberto,
+    }), 200
+
+COOKIE_AGENDA_HABILITADO = 'feedin_agenda_habilitado'
+
+
+def aplicar_cookie_agenda_habilitado(response, max_age_dias=365):
+    """Marca o navegador como reconhecido para acesso direto ao auth da Agenda."""
+    response.set_cookie(
+        COOKIE_AGENDA_HABILITADO,
+        '1',
+        max_age=max_age_dias * 24 * 60 * 60,
+        httponly=True,
+        samesite='Lax',
+        secure=not current_app.debug,
+        path='/',
+    )
+    return response
+
+
+def usuario_tem_cookie_agenda():
+    return request.cookies.get(COOKIE_AGENDA_HABILITADO) == '1'

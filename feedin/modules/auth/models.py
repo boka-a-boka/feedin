@@ -92,7 +92,7 @@ class ModCadastroCliente(db.Model, UserMixin):
 class ModFilaAtivacaoCliente(db.Model):
     """
     Tabela de trânsito (O Limbo). Guarda os pré-cadastros realizados no balcão
-    aguardando ativação/definição de senha pelo cliente.
+    ou via fluxo avulso aguardando ativação/definição de senha pelo cliente.
     """
     __tablename__ = 'mod_fila_ativacao_cliente'
 
@@ -104,6 +104,11 @@ class ModFilaAtivacaoCliente(db.Model):
         nullable=True,
         index=True
     )
+
+    # Ponto vital para consulta, autopreenchimento e unificação pós-ativação
+    cpf_hash = db.Column(db.String(64), index=True, nullable=True)
+    qtd_agendamentos_avulsos = db.Column(db.Integer, default=1, nullable=False)
+    ultimo_agendamento_avulso_em = db.Column(db.DateTime, nullable=True)
 
     nome = db.Column(db.String(100), nullable=False)
     whatsapp = db.Column(db.String(20), nullable=False)

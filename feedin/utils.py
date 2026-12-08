@@ -20,7 +20,7 @@ from typing import Optional, Union, BinaryIO
 from werkzeug.datastructures import FileStorage
 from io import BytesIO
 
-# Imports de Modelos do Core
+# Imports de Modelos
 from feedin.models import IdentidadeCivil
 
 # feedin/utils.py
@@ -1071,3 +1071,64 @@ def sanitizar_whatsapp(whatsapp_raw: str | None) -> str | None:
 
     return numeros
 
+def resolver_cpf_hash(cpf_ou_hash: str) -> str:
+    """Resolve um SHA-256 de 64 hex chars ou gera o hash via IdentidadeCivil.gerar_hash."""
+    valor = (cpf_ou_hash or "").strip().lower()
+    if len(valor) == 64 and all(c in "0123456789abcdef" for c in valor):
+        return valor
+    return IdentidadeCivil.gerar_hash(valor)
+
+
+def verificar_vinculo_modulo_ativo(
+    cpf_ou_hash: str,
+    modulo_slug: str,
+) -> "ModVinculoModulo | None":
+    """
+    Verifica se o cpf_hash possui vínculo ativo com o modulo_slug informado,
+    sem restringir por local_id.
+    """
+    from feedin.modules.auth.models import ModVinculoModulo
+    cpf_hash = resolver_cpf_hash(cpf_ou_hash)
+    slug = (modulo_slug or "").strip().lower()
+    if not cpf_hash or not slug:
+        return None
+
+    return (
+        ModVinculoModulo.query.filter(
+            ModVinculoModulo.cpf_hash == cpf_hash,
+            ModVinculoModulo.modulo_slug == slug,
+            ModVinculoModulo.ativo.is_(True),
+        )
+        .order_by(ModVinculoModulo.id.desc())
+        .first()
+    )
+
+
+def listar_modulos_ativos_por_cpf(cpf_ou_hash: str) -> list[str]:
+    """
+    Retorna a lista ordenada de modulo_slug ativos para o cpf_hash informado.
+    """
+    from feedin.modules.auth.models import ModVinculoModulo
+
+    cpf_hash = resolver_cpf_hash(cpf_ou_hash)
+    if not cpf_hash:
+        return []
+
+    registros = (
+        ModVinculoModulo.query.filter(
+            ModVinculoModulo.cpf_hash == cpf_hash,
+            ModVinculoModulo.ativo.is_(True),
+        )
+        .order_by(ModVinculoModulo.modulo_slug.asc(), ModVinculoModulo.id.desc())
+        .all()
+    )
+
+    slugs_unicos: list[str] = []
+    vistos: set[str] = set()
+    for reg in registros:
+        slug = (reg.modulo_slug or "").strip().lower()
+        if slug and slug not in vistos:
+            vistos.add(slug)
+            slugs_unicos.append(slug)
+
+    return slugs_unicos

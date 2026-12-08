@@ -1,0 +1,190 @@
+{% extends "agenda/base_agenda.html" %}
+
+{% block content %}
+<div class="container py-3" style="max-width: 560px;">
+
+    {# CABEÇALHO DE ATIVAÇÃO DO MÓDULO AGENDA #}
+    <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
+        <span class="badge bg-primary-subtle text-primary rounded-pill px-2.5 py-1 fw-semibold mb-1 align-self-start" style="font-size: 0.70rem;">
+            <i class="bi bi-shield-check me-1"></i>Ativação de Conta • Agenda FeedIn
+        </span>
+        <h5 class="fw-bold text-dark mb-1" style="font-size: 1.08rem;">
+            Ative seu acesso completo ao módulo Agenda
+        </h5>
+        <p class="text-secondary mb-0" style="font-size: 0.80rem; line-height: 1.45;">
+            Conclua seus dados para oficializar seu perfil, acompanhar seus agendamentos e aproveitar fidelidade, promoções, avaliações e benefícios do módulo.
+        </p>
+    </div>
+
+    <form method="POST" action="{{ url_for('agenda.ativar_conta_avulsa', fila_id=fila.id) }}" id="formAtivarContaAvulsa">
+        {% if csrf_token is defined %}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% endif %}
+
+        {# 1. IDENTIFICAÇÃO E CONTATO #}
+        <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
+            <h6 class="fw-bold text-dark mb-2.5" style="font-size: 0.88rem;">
+                1. Dados do Perfil
+            </h6>
+
+            <div class="mb-2.5">
+                <label for="inputCpfAtivacao" class="form-label small fw-semibold text-secondary mb-1">
+                    CPF <span class="text-danger">*</span>
+                </label>
+                <input type="text"
+                       id="inputCpfAtivacao"
+                       name="cpf"
+                       class="form-control rounded-3 fw-semibold"
+                       placeholder="000.000.000-00"
+                       inputmode="numeric"
+                       maxlength="14"
+                       required>
+            </div>
+
+            <div class="mb-2.5">
+                <label for="inputNomeAtivacao" class="form-label small fw-semibold text-secondary mb-1">
+                    Nome completo <span class="text-danger">*</span>
+                </label>
+                <input type="text"
+                       id="inputNomeAtivacao"
+                       name="nome"
+                       class="form-control rounded-3"
+                       value="{{ fila.nome or '' }}"
+                       placeholder="Seu nome completo"
+                       required>
+            </div>
+
+            <div class="mb-2.5">
+                <label for="inputWhatsappAtivacao" class="form-label small fw-semibold text-secondary mb-1">
+                    WhatsApp <span class="text-danger">*</span>
+                </label>
+                <input type="tel"
+                       id="inputWhatsappAtivacao"
+                       name="whatsapp"
+                       class="form-control rounded-3"
+                       value="{{ fila.whatsapp or '' }}"
+                       placeholder="(19) 99999-9999"
+                       inputmode="tel"
+                       maxlength="15"
+                       required>
+            </div>
+
+            <div class="mb-0">
+                <label for="inputEmailAtivacao" class="form-label small fw-semibold text-secondary mb-1">
+                    E-mail <span class="text-danger">*</span>
+                </label>
+                <input type="email"
+                       id="inputEmailAtivacao"
+                       name="email"
+                       class="form-control rounded-3"
+                       value="{{ fila.email or '' }}"
+                       placeholder="seuemail@exemplo.com"
+                       required>
+            </div>
+        </div>
+
+        {# 2. CREDENCIAL DE ACESSO #}
+        <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
+            <h6 class="fw-bold text-dark mb-2.5" style="font-size: 0.88rem;">
+                2. Crie sua Senha de Acesso
+            </h6>
+
+            <div class="mb-0">
+                <label for="inputSenhaAtivacao" class="form-label small fw-semibold text-secondary mb-1">
+                    Senha <span class="text-danger">*</span>
+                </label>
+                <input type="password"
+                       id="inputSenhaAtivacao"
+                       name="senha"
+                       class="form-control rounded-3"
+                       placeholder="Defina uma senha para acessar o módulo"
+                       minlength="6"
+                       required>
+                <div class="form-text" style="font-size: 0.74rem;">
+                    Usada para acessar sua conta vinculada ao módulo Agenda.
+                </div>
+            </div>
+        </div>
+
+        {# 3. INTERESSES (OPCIONAL - CONSOLIDADO EM mod_cliente_interesses) #}
+        {% if taxonomias %}
+        <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
+            <h6 class="fw-bold text-dark mb-1" style="font-size: 0.88rem;">
+                3. Seus Interesses <span class="text-muted fw-normal small">(opcional)</span>
+            </h6>
+            <p class="text-secondary mb-2.5" style="font-size: 0.76rem;">
+                Selecione categorias do seu interesse para receber novidades relevantes:
+            </p>
+
+            <div class="d-flex flex-wrap gap-2">
+                {% for tax in taxonomias %}
+                    <input type="checkbox"
+                           class="btn-check"
+                           id="tax_{{ tax.id }}"
+                           name="taxonomia_id"
+                           value="{{ tax.id }}"
+                           autocomplete="off">
+                    <label class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1"
+                           for="tax_{{ tax.id }}"
+                           style="font-size: 0.78rem;">
+                        {{ tax.nome }}
+                    </label>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <button type="submit"
+                id="btnConcluirAtivacao"
+                class="btn btn-primary w-100 rounded-pill py-2.5 fw-bold shadow-sm">
+            <i class="bi bi-check2-circle me-1"></i> Ativar Conta e Acessar Agenda
+        </button>
+    </form>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const inputCpf = document.getElementById("inputCpfAtivacao");
+    const inputWhatsapp = document.getElementById("inputWhatsappAtivacao");
+
+    function somenteDigitos(valor) {
+        return (valor || "").replace(/\D/g, "");
+    }
+
+    function aplicarMascaraCpf(valor) {
+        const d = somenteDigitos(valor).slice(0, 11);
+        return d
+            .replace(/(\d{3})(\d)/, "$1.$2")
+            .replace(/(\d{3})(\d)/, "$1.$2")
+            .replace(/(\d{3})(\d{1,2})$/, "$1-$2");
+    }
+
+    function aplicarMascaraWhatsapp(valor) {
+        const d = somenteDigitos(valor).slice(0, 11);
+        if (d.length <= 10) {
+            return d
+                .replace(/(\d{2})(\d)/, "($1) $2")
+                .replace(/(\d{4})(\d)/, "$1-$2");
+        }
+        return d
+            .replace(/(\d{2})(\d)/, "($1) $2")
+            .replace(/(\d{5})(\d)/, "$1-$2");
+    }
+
+    if (inputCpf) {
+        inputCpf.addEventListener("input", function (e) {
+            e.target.value = aplicarMascaraCpf(e.target.value);
+        });
+    }
+
+    if (inputWhatsapp) {
+        if (inputWhatsapp.value) {
+            inputWhatsapp.value = aplicarMascaraWhatsapp(inputWhatsapp.value);
+        }
+        inputWhatsapp.addEventListener("input", function (e) {
+            e.target.value = aplicarMascaraWhatsapp(e.target.value);
+        });
+    }
+});
+</script>
+{% endblock %}
