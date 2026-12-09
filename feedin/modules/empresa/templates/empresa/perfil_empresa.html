@@ -356,6 +356,59 @@
                 {# 🌟 ACCORDION / PAINÉIS EXPANSÍVEIS PARA SERVIÇOS E EQUIPE #}
                 <div class="accordion mb-4 shadow-sm rounded-4 overflow-hidden border-0" id="accordionPerfilPro">
 
+                    {# 🏛️ MEMÓRIA SORTEADA DO ESTABELECIMENTO (EXIBIDA APENAS SE EXISTIR) #}
+                    {% if memoria_sorteada %}
+                        <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 fundo-acetinado">
+                            <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-2 flex-wrap gap-2">
+                                <h5 class="fw-bold mb-0 text-tema-secundario" style="font-size: 1.05rem;">
+                                    <i class="bi bi-journal-bookmark-fill me-2 text-tema-primario"></i>{{ memoria_sorteada.nome }}
+                                </h5>
+                                <span class="badge badge-tema-suave rounded-pill">✨ Memória da Comunidade</span>
+                            </div>
+
+                            <blockquote class="p-3 rounded-4 border-0 mb-0 bg-white shadow-sm"
+                                        style="border-left: 4px solid var(--cor-primaria) !important;">
+                                {% if memoria_sorteada.descricao %}
+                                    <p class="text-secondary mb-3" style="font-size: 0.92rem; font-style: italic;">
+                                        "{{ memoria_sorteada.descricao }}"
+                                    </p>
+                                {% endif %}
+
+                                <div class="d-flex align-items-center justify-content-between pt-2 border-top border-light flex-wrap gap-2">
+                                    <div class="d-flex align-items-center gap-2">
+                                        {% if memoria_sorteada.id_criador %}
+                                            <img src="{{ url_for('servir_foto_perfil', usuario_id=memoria_sorteada.id_criador) }}"
+                                                 class="rounded-circle border"
+                                                 width="32" height="32"
+                                                 style="object-fit: cover;"
+                                                 onerror="this.src='{{ url_for('static', filename='fotos_perfil/avatar-default.png') }}';">
+                                        {% endif %}
+                                        <div>
+                                            <h6 class="mb-0 small fw-bold text-dark">
+                                                {% if autor_memoria %}
+                                                    {{ autor_memoria.perfil.nome_completo if autor_memoria.perfil and autor_memoria.perfil.nome_completo else autor_memoria.username }}
+                                                {% elif memoria_sorteada.criador %}
+                                                    {{ memoria_sorteada.criador.username }}
+                                                {% else %}
+                                                    Membro da Comunidade
+                                                {% endif %}
+                                            </h6>
+                                            {% if autor_memoria %}
+                                                <small class="text-muted" style="font-size: 0.65rem;">@{{ autor_memoria.username }}</small>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+
+                                    {% if memoria_sorteada.periodo_estimado %}
+                                        <span class="badge bg-light text-secondary border rounded-pill px-2.5 py-1" style="font-size: 0.7rem;">
+                                            <i class="bi bi-calendar3 me-1"></i>{{ memoria_sorteada.periodo_estimado }}
+                                        </span>
+                                    {% endif %}
+                                </div>
+                            </blockquote>
+                        </div>
+                    {% endif %}
+
                     {# 🛠️ PAINEL DE SERVIÇOS & VALORES #}
                     <div class="accordion-item border-0 mb-3 rounded-4 shadow-sm fundo-acetinado overflow-hidden">
                         <h2 class="accordion-header" id="headingServicos">

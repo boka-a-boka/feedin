@@ -1,5 +1,6 @@
-import datetime
 import inspect
+from sqlalchemy import func
+from sqlalchemy.orm import joinedload
 from flask_login import current_user
 from flask import render_template, abort, url_for, current_app, session
 from sqlalchemy.orm import joinedload
@@ -23,6 +24,7 @@ from feedin.modules.empresa.models import (ModEmpresaModulo, ColaboradorContrato
 
 from feedin.modules.registry_acoes import MODULOS_ACOES_REGISTRY
 
+from feedin.models import AtividadeLocal, Usuario
 
 @empresa_bp.route('/perfil/<string:empresa_uuid>', methods=['GET'], endpoint='perfil_comercial_empresa')
 def perfil_comercial(empresa_uuid):
@@ -100,6 +102,32 @@ def perfil_comercial(empresa_uuid):
         return {"aberto": False, "texto": "Fechado no momento"}
 
     status_funcionamento = verificar_status_aberto_agora(horarios_por_dia.get(dia_atual_index, []))
+
+    local_vinculado = getattr(empresa, 'local_fisico', None)
+    local_alvo_id = (
+            getattr(empresa, 'local_id', None)
+            or (getattr(local_vinculado, 'id', None) if local_vinculado else None)
+    )
+
+    memoria_sorteada = None
+    autor_memoria = None
+
+    if local_alvo_id:
+        memoria_sorteada = (
+            AtividadeLocal.query.filter(
+                AtividadeLocal.id_local == local_alvo_id,
+                AtividadeLocal.nome.ilike('%Memória%')
+            )
+            .order_by(func.random())
+            .first()
+        )
+
+        if memoria_sorteada and memoria_sorteada.id_criador:
+            autor_memoria = (
+                Usuario.query.options(joinedload(Usuario.perfil))
+                .filter(Usuario.id == memoria_sorteada.id_criador)
+                .first()
+            )
 
     # 🛡️ TRAVA CONTRA LOOP INFINITO
     status_atual = getattr(empresa, 'status_homologacao', None)
@@ -425,6 +453,8 @@ def perfil_comercial(empresa_uuid):
         cpfs_clientes_empresa=cpfs_clientes_empresa,
         avaliacoes_por_cpf=avaliacoes_por_cpf,
         avaliacoes_por_usuario_id=avaliacoes_por_usuario_id,
+        memoria_sorteada=memoria_sorteada,
+        autor_memoria = autor_memoria,
         status_conexoes_usuario=status_conexoes_usuario,
         grade_semanal=grade_semanal,
         status_funcionamento=status_funcionamento
