@@ -29,7 +29,7 @@
                     {% if concluido %}
                         Confira os detalhes e conheça os benefícios da conta oficial.
                     {% else %}
-                        Informe seu CPF, seus dados e escolha empresa, serviço e horário.
+                        Informe seu CPF, seus dados e escolha empresa, data, serviço e horário.
                     {% endif %}
                 </small>
             </div>
@@ -37,10 +37,6 @@
     </div>
 
     {% if concluido %}
-        {# ===================================================================== #}
-        {# TELA FINAL: ARTE/BANNER + DADOS/CONTAGEM + LINK DE ATIVAÇÃO          #}
-        {# ===================================================================== #}
-
         {# 1. ARTE / BANNER DE CONVITE ANTES DA MENSAGEM #}
         <div class="card border-0 rounded-4 shadow-sm overflow-hidden mb-3 text-white"
              style="background: linear-gradient(135deg, #0d6efd 0%, #084298 100%);">
@@ -121,9 +117,6 @@
         </div>
 
     {% else %}
-        {# ===================================================================== #}
-        {# FORMULÁRIO DO SOLICITANTE AVULSO                                      #}
-        {# ===================================================================== #}
         <form method="POST" action="{{ url_for('agenda.criar_agendamento_avulso') }}" id="formAgendamentoAvulso">
             {% if csrf_token is defined %}
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -131,33 +124,10 @@
             <input type="hidden" name="acao_agendamento_existente" id="hiddenAcaoAgendamentoExistente"
                    value="{{ request.form.get('acao_agendamento_existente', '') }}">
 
-            {% if agendamento_aberto %}
-                <div class="alert alert-warning rounded-4 p-3 mb-3" role="alert">
-                    <div class="fw-bold text-dark mb-1" style="font-size: 0.88rem;">
-                        Agendamento em aberto encontrado ({% if agendamento_aberto.data_hora %} - {{ agendamento_aberto.data_hora }}{% endif %})
-                    </div>
-                    <p class="text-dark mb-2" style="font-size: 0.82rem;">
-                        Escolha como deseja prosseguir antes de confirmar:
-                    </p>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button type="button"
-                                class="btn btn-warning text-dark fw-semibold btn-sm rounded-pill px-3"
-                                onclick="document.getElementById('hiddenAcaoAgendamentoExistente').value='reagendar'; document.getElementById('formAgendamentoAvulso').requestSubmit();">
-                            Reagendar existente (substituir)
-                        </button>
-                        <button type="button"
-                                class="btn btn-outline-dark fw-semibold btn-sm rounded-pill px-3"
-                                onclick="document.getElementById('hiddenAcaoAgendamentoExistente').value='novo'; document.getElementById('formAgendamentoAvulso').requestSubmit();">
-                            Novo agendamento (criar novo)
-                        </button>
-                    </div>
-                </div>
-            {% endif %}
-
-            {# ETAPA 1: IDENTIFICAÇÃO PELO CPF + REDIRECIONAMENTO AUTOMÁTICO #}
+            {# ETAPA 1: IDENTIFICAÇÃO PELO CPF (PESQUISA 1: VÍNCULO + DADOS DE CONTATO) #}
             <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
                 <label for="inputCpfAvulso" class="form-label fw-bold text-dark mb-1" style="font-size: 0.86rem;">
-1. Seu CPF <span class="text-danger">*</span>
+                    1. Seu CPF <span class="text-danger">*</span>
                 </label>
                 <div class="input-group">
                     <span class="input-group-text bg-light border-end-0 rounded-start-3">
@@ -176,14 +146,14 @@
                 </div>
                 <div id="statusCpfAvulso" class="form-text text-primary mt-1" style="display: none; font-size: 0.78rem;">
                     <span class="spinner-border spinner-border-sm me-1" role="status"></span>
-                    Verificando vínculo com o módulo Agenda...
+                    Verificando CPF...
                 </div>
             </div>
 
             {# ETAPA 2: DADOS PESSOAIS #}
             <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3" id="blocoDadosSolicitante">
                 <h6 class="fw-bold text-dark mb-2.5" style="font-size: 0.86rem;">
-2. Seus Dados de Contato
+                    2. Seus Dados de Contato
                 </h6>
 
                 <div class="mb-2.5">
@@ -227,26 +197,74 @@
                 </div>
             </div>
 
-            {# ETAPA 3: EMPRESA, SERVIÇO(S), PRESTADOR OPCIONAL E DATA/HORÁRIOS #}
+            {# ETAPA 3: EMPRESA, DATA (PESQUISA 2: PRÉ-AGENDAMENTO), SERVIÇO(S), PRESTADOR E HORÁRIOS #}
             <div class="card border-0 bg-white rounded-4 shadow-sm p-3 mb-3">
                 <h6 class="fw-bold text-dark mb-2.5" style="font-size: 0.86rem;">
-3. Empresa, Serviço e Horário
+                    3. Empresa, Data, Serviço e Horário
                 </h6>
 
                 <div class="mb-3">
                     <label for="selectEmpresaAvulso" class="form-label small fw-semibold text-secondary mb-1">
                         Empresa <span class="text-danger">*</span>
                     </label>
+                    {% set empresa_pre_sel = (agendamento_aberto.empresa_id if agendamento_aberto and agendamento_aberto.empresa_id else (request.form.get('empresa_id') or '')) | string %}
                     <select id="selectEmpresaAvulso"
                             name="empresa_id"
                             class="form-select rounded-3"
                             required>
-                        <option value="" selected disabled>Selecione a empresa...</option>
+                        <option value="" {% if not empresa_pre_sel %}selected{% endif %} disabled>Selecione a empresa...</option>
                         {% for emp in empresas %}
                             {% set id_ref_emp = emp.local_id or emp.id %}
-                            <option value="{{ emp.id }}" data-id-ref="{{ id_ref_emp }}">{{ emp.nome }}</option>
+                            <option value="{{ emp.id }}"
+                                    data-id-ref="{{ id_ref_emp }}"
+                                    {% if empresa_pre_sel == (emp.id | string) %}selected{% endif %}>
+                                {{ emp.nome }}
+                            </option>
                         {% endfor %}
                     </select>
+                </div>
+
+                <div class="mb-3">
+                    <label for="inputDataAvulso" class="form-label small fw-semibold text-secondary mb-1">
+                        Data <span class="text-danger">*</span>
+                    </label>
+                    <input type="date"
+                           id="inputDataAvulso"
+                           class="form-control rounded-3"
+                           value="{{ agendamento_aberto.data_iso if agendamento_aberto and agendamento_aberto.data_iso else '' }}"
+                           required>
+                </div>
+
+                <div id="statusPreAgendamentoAvulso" class="form-text text-primary mb-2" style="display: none; font-size: 0.78rem;">
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                    Verificando pré-agendamento para esta empresa e data...
+                </div>
+
+                <div id="containerAvisoEmpresaAgendamento">
+                    {% if agendamento_aberto %}
+                        <div class="alert alert-warning rounded-4 p-3 mb-3" role="alert" id="avisoAgendamentoAbertoServidor">
+                            <div class="fw-bold text-dark mb-1" style="font-size: 0.88rem;">
+                                Pré-agendamento encontrado (#{{ agendamento_aberto.agendamento_id }}{% if agendamento_aberto.data_hora %} - {{ agendamento_aberto.data_hora }}{% endif %})
+                            </div>
+                            <p class="text-dark mb-2" style="font-size: 0.82rem;">
+                                Os serviços e horário atuais já vêm marcados abaixo para você ajustar o que desejar. Clique na ação desejada para confirmar:
+                            </p>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button"
+                                        id="btnAcaoReagendarServidor"
+                                        class="btn btn-outline-secondary text-dark fw-semibold btn-sm rounded-pill px-3"
+                                        onclick="selecionarAcaoExistente('reagendar', this);">
+                                    Reagendar e sobrepor existente
+                                </button>
+                                <button type="button"
+                                        id="btnAcaoNovoServidor"
+                                        class="btn btn-outline-secondary text-dark fw-semibold btn-sm rounded-pill px-3"
+                                        onclick="selecionarAcaoExistente('novo', this);">
+                                    Novo agendamento
+                                </button>
+                            </div>
+                        </div>
+                    {% endif %}
                 </div>
 
                 <div class="mb-3" id="blocoServicosAvulso">
@@ -275,23 +293,13 @@
                     </select>
                 </div>
 
-                <div class="mb-3">
-                    <label for="inputDataAvulso" class="form-label small fw-semibold text-secondary mb-1">
-                        Data <span class="text-danger">*</span>
-                    </label>
-                    <input type="date"
-                           id="inputDataAvulso"
-                           class="form-control rounded-3"
-                           required>
-                </div>
-
                 <div class="mb-0">
                     <label class="form-label small fw-semibold text-secondary mb-1">
                         Horários Disponíveis <span class="text-danger">*</span>
                     </label>
                     <div id="container-slots-horario-avulso" class="d-flex flex-wrap gap-2 mt-1">
                         <div class="alert alert-info small py-2 text-center my-1 w-100" role="alert">
-                            <i class="bi bi-info-circle me-1"></i> Selecione a empresa, ao menos um serviço e a data para ver os horários disponíveis.
+                            <i class="bi bi-info-circle me-1"></i> Selecione a empresa, a data e ao menos um serviço para ver os horários disponíveis.
                         </div>
                     </div>
                 </div>
@@ -313,42 +321,83 @@
 
 {% if not concluido %}
 <script>
+function selecionarAcaoExistente(acao, btnClicado) {
+    var hiddenAcao = document.getElementById("hiddenAcaoAgendamentoExistente");
+    var form = document.getElementById("formAgendamentoAvulso");
+    var containerAviso = document.getElementById("containerAvisoEmpresaAgendamento");
+
+    if (hiddenAcao) {
+        hiddenAcao.value = acao;
+    }
+
+    if (containerAviso) {
+        containerAviso.querySelectorAll("button").forEach(function (btn) {
+            btn.classList.remove("btn-warning", "btn-dark", "text-white", "active");
+            btn.classList.add("btn-outline-secondary", "text-dark");
+        });
+    }
+
+    if (btnClicado) {
+        btnClicado.classList.remove("btn-outline-secondary");
+        if (acao === "reagendar") {
+            btnClicado.classList.add("btn-warning", "text-dark", "active");
+        } else {
+            btnClicado.classList.add("btn-dark", "text-white", "active");
+        }
+    }
+
+    if (form) {
+        form.requestSubmit();
+    }
+}
+
 document.addEventListener("DOMContentLoaded", function () {
-    const catalogoPorEmpresa = {{ (catalogo_empresas_avulso or {}) | tojson | safe }};
-    const urlVerificarCpf = "{{ url_for('agenda.verificar_cpf_avulso') }}";
-    const urlApiHorarios = "{{ url_for('agenda.api_horarios_disponiveis') }}";
+    var catalogoPorEmpresa = {{ (catalogo_empresas_avulso or {}) | tojson | safe }};
+    var agendamentoAbertoInicial = {{ (agendamento_aberto if agendamento_aberto is defined and agendamento_aberto else None) | tojson | safe }};
+    var urlVerificarCpf = "{{ url_for('agenda.verificar_cpf_avulso') }}";
+    var urlApiHorarios = "{{ url_for('agenda.api_horarios_disponiveis') }}";
 
-    const inputCpf = document.getElementById("inputCpfAvulso");
-    const statusCpf = document.getElementById("statusCpfAvulso");
-    const inputNome = document.getElementById("inputNomeAvulso");
-    const inputWhatsapp = document.getElementById("inputWhatsappAvulso");
-    const inputEmail = document.getElementById("inputEmailAvulso");
-    const selectEmpresa = document.getElementById("selectEmpresaAvulso");
-    const listaServicos = document.getElementById("listaServicosAvulso");
-    const resumoComposicao = document.getElementById("resumoComposicaoAvulso");
-    const textoDuracao = document.getElementById("textoDuracaoEstimada");
-    const textoPreco = document.getElementById("textoPrecoEstimado");
-    const selectProfissional = document.getElementById("selectProfissionalAvulso");
-    const inputData = document.getElementById("inputDataAvulso");
-    const containerSlots = document.getElementById("container-slots-horario-avulso");
-    const hiddenDataHora = document.getElementById("hiddenDataHoraAtendimento");
-    const hiddenDuracao = document.getElementById("hiddenDuracaoServico");
-    const hiddenPreco = document.getElementById("hiddenPrecoCobrado");
-    const hiddenAcaoExistente = document.getElementById("hiddenAcaoAgendamentoExistente");
-    const btnConfirmar = document.getElementById("btnConfirmarAvulso");
-    const form = document.getElementById("formAgendamentoAvulso");
+    var inputCpf = document.getElementById("inputCpfAvulso");
+    var statusCpf = document.getElementById("statusCpfAvulso");
+    var statusPreAgendamento = document.getElementById("statusPreAgendamentoAvulso");
+    var inputNome = document.getElementById("inputNomeAvulso");
+    var inputWhatsapp = document.getElementById("inputWhatsappAvulso");
+    var inputEmail = document.getElementById("inputEmailAvulso");
+    var selectEmpresa = document.getElementById("selectEmpresaAvulso");
+    var containerAvisoEmpresa = document.getElementById("containerAvisoEmpresaAgendamento");
+    var listaServicos = document.getElementById("listaServicosAvulso");
+    var resumoComposicao = document.getElementById("resumoComposicaoAvulso");
+    var textoDuracao = document.getElementById("textoDuracaoEstimada");
+    var textoPreco = document.getElementById("textoPrecoEstimado");
+    var selectProfissional = document.getElementById("selectProfissionalAvulso");
+    var inputData = document.getElementById("inputDataAvulso");
+    var containerSlots = document.getElementById("container-slots-horario-avulso");
+    var hiddenDataHora = document.getElementById("hiddenDataHoraAtendimento");
+    var hiddenDuracao = document.getElementById("hiddenDuracaoServico");
+    var hiddenPreco = document.getElementById("hiddenPrecoCobrado");
+    var hiddenAcaoExistente = document.getElementById("hiddenAcaoAgendamentoExistente");
+    var btnConfirmar = document.getElementById("btnConfirmarAvulso");
+    var form = document.getElementById("formAgendamentoAvulso");
 
-    let profissionaisEmpresaAtual = [];
-    let horarioSelecionadoStr = "";
-    let ultimoCpfVerificado = "";
-    let redirecionandoPorCpf = false;
+    var profissionaisEmpresaAtual = [];
+    var horarioSelecionadoStr = "";
+    var ultimoCpfPesquisado = "";
+    var ultimaChavePreAgendamentoPesquisada = "";
+    var redirecionandoPorCpf = false;
+    var agendamentoAbertoAtual = agendamentoAbertoInicial || null;
+    var horarioPreferencialPendente = (agendamentoAbertoInicial && agendamentoAbertoInicial.hora_str)
+        ? String(agendamentoAbertoInicial.hora_str).trim()
+        : "";
+    var profissionalPreferencialPendente = (agendamentoAbertoInicial && agendamentoAbertoInicial.profissional_id)
+        ? String(agendamentoAbertoInicial.profissional_id).trim()
+        : "";
 
     function somenteDigitos(valor) {
         return (valor || "").replace(/\D/g, "");
     }
 
     function aplicarMascaraCpf(valor) {
-        const d = somenteDigitos(valor).slice(0, 11);
+        var d = somenteDigitos(valor).slice(0, 11);
         return d
             .replace(/(\d{3})(\d)/, "$1.$2")
             .replace(/(\d{3})(\d)/, "$1.$2")
@@ -356,7 +405,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function aplicarMascaraWhatsapp(valor) {
-        const d = somenteDigitos(valor).slice(0, 11);
+        var d = somenteDigitos(valor).slice(0, 11);
         if (d.length <= 10) {
             return d
                 .replace(/(\d{2})(\d)/, "($1) $2")
@@ -368,21 +417,21 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function formatarMoeda(valor) {
-        const num = Number(valor || 0);
+        var num = Number(valor || 0);
         return num.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     }
 
     function obterIdReferenciaEmpresa() {
         if (!selectEmpresa || !selectEmpresa.value) return "";
-        const opt = selectEmpresa.options[selectEmpresa.selectedIndex];
+        var opt = selectEmpresa.options[selectEmpresa.selectedIndex];
         return (opt && opt.dataset && opt.dataset.idRef) ? opt.dataset.idRef : selectEmpresa.value;
     }
 
     function obterServicosSelecionadosIds() {
-        const checks = listaServicos.querySelectorAll("input[name='id_servico[]']:checked");
+        var checks = listaServicos.querySelectorAll("input[name='id_servico[]']:checked");
         return Array.from(checks)
-            .map((chk) => Number(chk.value))
-            .filter((n) => !Number.isNaN(n));
+            .map(function (chk) { return Number(chk.value); })
+            .filter(function (n) { return !Number.isNaN(n); });
     }
 
     function limparHorarioSelecionado() {
@@ -394,7 +443,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function selecionarSlotAvulso(btnClicado, horarioStr) {
-        containerSlots.querySelectorAll(".btn-slot-avulso").forEach((btn) => {
+        containerSlots.querySelectorAll(".btn-slot-avulso").forEach(function (btn) {
             btn.classList.remove("btn-slot-avulso-ativo", "btn-primary", "text-white");
             if (btn.dataset.isGap === "true") {
                 btn.classList.add("btn-outline-warning", "text-dark");
@@ -407,70 +456,117 @@ document.addEventListener("DOMContentLoaded", function () {
         btnClicado.classList.add("btn-slot-avulso-ativo", "text-white");
 
         horarioSelecionadoStr = horarioStr;
-        const dataVal = (inputData && inputData.value ? inputData.value : "").split("T")[0];
-        hiddenDataHora.value = dataVal && horarioStr ? `${dataVal} ${horarioStr}` : "";
+        var dataVal = (inputData && inputData.value ? inputData.value : "").split("T")[0];
+        hiddenDataHora.value = dataVal && horarioStr ? (dataVal + " " + horarioStr) : "";
 
         if (btnConfirmar && hiddenDataHora.value) {
             btnConfirmar.disabled = false;
         }
     }
 
-    function preencherDadosSolicitante(dados) {
+    function preencherDadosSolicitante(dados, sobrescrever) {
         if (!dados || typeof dados !== "object") return;
-        if (inputNome && dados.nome && !inputNome.value.trim()) {
-            inputNome.value = dados.nome;
+        if (inputNome && dados.nome && (sobrescrever || !inputNome.value.trim())) {
+            inputNome.value = String(dados.nome).trim();
         }
-        if (inputWhatsapp && dados.whatsapp && !somenteDigitos(inputWhatsapp.value)) {
+        if (inputWhatsapp && dados.whatsapp && (sobrescrever || !somenteDigitos(inputWhatsapp.value))) {
             inputWhatsapp.value = aplicarMascaraWhatsapp(dados.whatsapp);
         }
-        if (inputEmail && dados.email && !inputEmail.value.trim()) {
-            inputEmail.value = dados.email;
+        if (inputEmail && dados.email && (sobrescrever || !inputEmail.value.trim())) {
+            inputEmail.value = String(dados.email).trim().toLowerCase();
         }
     }
 
-    function exibirAvisoAgendamentoAberto(info) {
-        const avisoExistente = document.getElementById("avisoAgendamentoAbertoAjax");
-        if (avisoExistente) {
-            avisoExistente.remove();
+    function limparAvisoEmpresa() {
+        if (containerAvisoEmpresa) {
+            containerAvisoEmpresa.innerHTML = "";
         }
-        if (!info || !info.agendamento_id || !form) return;
+    }
 
-        const box = document.createElement("div");
-        box.id = "avisoAgendamentoAbertoAjax";
+    function aplicarPreSelecaoPreAgendamento(info) {
+        if (!info || typeof info !== "object") return;
+        if (info.profissional_id) {
+            profissionalPreferencialPendente = String(info.profissional_id).trim();
+        }
+        if (info.hora_str) {
+            horarioPreferencialPendente = String(info.hora_str).trim();
+        }
+        if (Array.isArray(info.servico_ids) && info.servico_ids.length > 0 && listaServicos) {
+            var setIds = new Set(info.servico_ids.map(Number));
+            var alterou = false;
+            listaServicos.querySelectorAll("input[name='id_servico[]']").forEach(function (chk) {
+                var deveMarcar = setIds.has(Number(chk.value));
+                if (chk.checked !== deveMarcar) {
+                    chk.checked = deveMarcar;
+                    alterou = true;
+                }
+            });
+            if (alterou) {
+                atualizarComposicaoServicos();
+                return;
+            }
+        }
+        atualizarOpcoesProfissionais();
+        atualizarHorariosAvulso();
+    }
+
+    function renderizarAvisoEmpresaSeAplicavel() {
+        limparAvisoEmpresa();
+        var empresaSel = selectEmpresa ? String(selectEmpresa.value || "").trim() : "";
+        var idRefSel = String(obterIdReferenciaEmpresa() || "").trim();
+        var dataSel = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
+
+        if (!empresaSel || !dataSel || !agendamentoAbertoAtual || !agendamentoAbertoAtual.agendamento_id) {
+            return;
+        }
+
+        var empAgendamento = agendamentoAbertoAtual.empresa_id != null
+            ? String(agendamentoAbertoAtual.empresa_id).trim()
+            : "";
+
+        if (empAgendamento && empAgendamento !== empresaSel && empAgendamento !== idRefSel) {
+            return;
+        }
+
+        if (agendamentoAbertoAtual.data_iso && String(agendamentoAbertoAtual.data_iso).trim() !== dataSel) {
+            return;
+        }
+
+        if (!containerAvisoEmpresa) return;
+
+        var box = document.createElement("div");
         box.className = "alert alert-warning rounded-4 p-3 mb-3";
         box.setAttribute("role", "alert");
 
-        const titulo = document.createElement("div");
+        var titulo = document.createElement("div");
         titulo.className = "fw-bold text-dark mb-1";
         titulo.style.fontSize = "0.88rem";
-        titulo.textContent = info.data_hora
-            ? `Agendamento em aberto encontrado (#${info.agendamento_id} - ${info.data_hora})`
-            : `Agendamento em aberto encontrado (#${info.agendamento_id})`;
+        titulo.textContent = agendamentoAbertoAtual.data_hora
+            ? ("Pré-agendamento encontrado (#" + agendamentoAbertoAtual.agendamento_id + " - " + agendamentoAbertoAtual.data_hora + ")")
+            : ("Pré-agendamento encontrado (#" + agendamentoAbertoAtual.agendamento_id + ")");
 
-        const desc = document.createElement("p");
+        var desc = document.createElement("p");
         desc.className = "text-dark mb-2";
         desc.style.fontSize = "0.82rem";
-        desc.textContent = "Ao confirmar o envio, escolha se é um reagendamento do horário existente ou um novo agendamento.";
+        desc.textContent = "Os serviços e o horário encontrados vêm marcados abaixo para você alterar o que desejar. Clique na opção desejada para confirmar:";
 
-        const acoes = document.createElement("div");
+        var acoes = document.createElement("div");
         acoes.className = "d-flex flex-wrap gap-2";
 
-        const btnReagendar = document.createElement("button");
+        var btnReagendar = document.createElement("button");
         btnReagendar.type = "button";
-        btnReagendar.className = "btn btn-warning text-dark fw-semibold btn-sm rounded-pill px-3";
-        btnReagendar.textContent = "Reagendar existente (substituir)";
+        btnReagendar.className = "btn btn-outline-secondary text-dark fw-semibold btn-sm rounded-pill px-3";
+        btnReagendar.textContent = "Reagendar e sobrepor existente";
         btnReagendar.addEventListener("click", function () {
-            if (hiddenAcaoExistente) hiddenAcaoExistente.value = "reagendar";
-            form.requestSubmit();
+            selecionarAcaoExistente("reagendar", btnReagendar);
         });
 
-        const btnNovo = document.createElement("button");
+        var btnNovo = document.createElement("button");
         btnNovo.type = "button";
-        btnNovo.className = "btn btn-outline-dark fw-semibold btn-sm rounded-pill px-3";
-        btnNovo.textContent = "Novo agendamento (criar novo ID)";
+        btnNovo.className = "btn btn-outline-secondary text-dark fw-semibold btn-sm rounded-pill px-3";
+        btnNovo.textContent = "Novo agendamento";
         btnNovo.addEventListener("click", function () {
-            if (hiddenAcaoExistente) hiddenAcaoExistente.value = "novo";
-            form.requestSubmit();
+            selecionarAcaoExistente("novo", btnNovo);
         });
 
         acoes.appendChild(btnReagendar);
@@ -478,38 +574,36 @@ document.addEventListener("DOMContentLoaded", function () {
         box.appendChild(titulo);
         box.appendChild(desc);
         box.appendChild(acoes);
-
-        const primeiroCard = form.querySelector(".card");
-        if (primeiroCard) {
-            form.insertBefore(box, primeiroCard);
-        } else {
-            form.prepend(box);
-        }
+        containerAvisoEmpresa.appendChild(box);
     }
 
-    async function verificarCpfAutomaticamente() {
+    async function pesquisarDadosPorCpf(forcar) {
         if (redirecionandoPorCpf || !inputCpf) return;
-        const cpfLimpo = somenteDigitos(inputCpf.value);
+        var cpfLimpo = somenteDigitos(inputCpf.value);
 
         if (cpfLimpo.length !== 11) {
-            ultimoCpfVerificado = "";
+            ultimoCpfPesquisado = "";
+            ultimaChavePreAgendamentoPesquisada = "";
+            agendamentoAbertoAtual = null;
+            limparAvisoEmpresa();
             if (statusCpf) statusCpf.style.display = "none";
-            const avisoExistente = document.getElementById("avisoAgendamentoAbertoAjax");
-            if (avisoExistente) avisoExistente.remove();
             return;
         }
 
-        if (cpfLimpo === ultimoCpfVerificado) return;
-        ultimoCpfVerificado = cpfLimpo;
+        if (!forcar && cpfLimpo === ultimoCpfPesquisado) {
+            return;
+        }
+        var cpfAnterior = ultimoCpfPesquisado;
+        ultimoCpfPesquisado = cpfLimpo;
 
         if (statusCpf) statusCpf.style.display = "block";
 
         try {
-            const resp = await fetch(`${urlVerificarCpf}?cpf=${encodeURIComponent(cpfLimpo)}`, {
+            var resp = await fetch(urlVerificarCpf + "?cpf=" + encodeURIComponent(cpfLimpo), {
                 headers: { "X-Requested-With": "XMLHttpRequest" }
             });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const data = await resp.json();
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            var data = await resp.json();
 
             if (data && data.vinculado_agenda && data.redirect_url) {
                 redirecionandoPorCpf = true;
@@ -517,18 +611,18 @@ document.addEventListener("DOMContentLoaded", function () {
                 return;
             }
 
-            if (data && (data.dados_solicitante || data.nome || data.whatsapp || data.email)) {
-                preencherDadosSolicitante(data.dados_solicitante || data);
+            var dados = (data && data.dados_solicitante) ? data.dados_solicitante : data;
+            if (dados) {
+                var trocouCpf = Boolean(cpfAnterior && cpfAnterior !== cpfLimpo);
+                preencherDadosSolicitante(dados, trocouCpf);
             }
 
-            if (data && data.agendamento_aberto) {
-                exibirAvisoAgendamentoAberto(data.agendamento_aberto);
-            } else {
-                const avisoExistente = document.getElementById("avisoAgendamentoAbertoAjax");
-                if (avisoExistente) avisoExistente.remove();
+            if (selectEmpresa && selectEmpresa.value && inputData && inputData.value) {
+                await pesquisarPreAgendamentoPorCpfEmpresaData(true);
             }
         } catch (err) {
-            console.error("Erro ao verificar CPF:", err);
+            ultimoCpfPesquisado = "";
+            console.error("Erro na Pesquisa 1 (CPF):", err);
         } finally {
             if (statusCpf && !redirecionandoPorCpf) {
                 statusCpf.style.display = "none";
@@ -536,45 +630,85 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
-    async function atualizarHorariosAvulso() {
-        limparHorarioSelecionado();
+    async function pesquisarPreAgendamentoPorCpfEmpresaData(forcar) {
+        if (redirecionandoPorCpf || !inputCpf) return;
+        var cpfLimpo = somenteDigitos(inputCpf.value);
+        var empresaIdSel = selectEmpresa ? String(selectEmpresa.value || "").trim() : "";
+        var idRefSel = String(obterIdReferenciaEmpresa() || "").trim();
+        var dataSel = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
 
-        const empresaRefId = obterIdReferenciaEmpresa();
-        const servicosIds = obterServicosSelecionadosIds();
-        const dataVal = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
-        const profissionalId = selectProfissional ? selectProfissional.value : "";
-
-        if (!empresaRefId) {
-            containerSlots.innerHTML = `
-                <div class="alert alert-info small py-2 text-center my-1 w-100" role="alert">
-                    <i class="bi bi-info-circle me-1"></i> Selecione a empresa, ao menos um serviço e a data para ver os horários disponíveis.
-                </div>`;
+        if (cpfLimpo.length !== 11 || !empresaIdSel || !dataSel) {
+            agendamentoAbertoAtual = null;
+            limparAvisoEmpresa();
             return;
         }
 
-        if (servicosIds.length === 0) {
-            containerSlots.innerHTML = `
-                <div class="alert alert-info small py-2 text-center my-1 w-100" role="alert">
-                    <i class="bi bi-info-circle me-1"></i> Selecione ao menos um serviço para identificar os profissionais e horários disponíveis.
-                </div>`;
+        var chaveAtual = cpfLimpo + "|" + empresaIdSel + "|" + idRefSel + "|" + dataSel;
+        if (!forcar && chaveAtual === ultimaChavePreAgendamentoPesquisada) {
+            renderizarAvisoEmpresaSeAplicavel();
+            return;
+        }
+        ultimaChavePreAgendamentoPesquisada = chaveAtual;
+
+        if (statusPreAgendamento) statusPreAgendamento.style.display = "block";
+
+        try {
+            var params = new URLSearchParams({
+                cpf: cpfLimpo,
+                empresa_id: empresaIdSel,
+                local_id: idRefSel,
+                data: dataSel
+            });
+
+            var resp = await fetch(urlVerificarCpf + "?" + params.toString(), {
+                headers: { "X-Requested-With": "XMLHttpRequest" }
+            });
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            var data = await resp.json();
+
+            if (data && data.agendamento_aberto) {
+                agendamentoAbertoAtual = data.agendamento_aberto;
+                renderizarAvisoEmpresaSeAplicavel();
+                aplicarPreSelecaoPreAgendamento(agendamentoAbertoAtual);
+            } else {
+                agendamentoAbertoAtual = null;
+                limparAvisoEmpresa();
+            }
+        } catch (err) {
+            console.error("Erro na Pesquisa 2 (Pré-agendamento):", err);
+        } finally {
+            if (statusPreAgendamento) {
+                statusPreAgendamento.style.display = "none";
+            }
+        }
+    }
+
+    async function atualizarHorariosAvulso() {
+        limparHorarioSelecionado();
+
+        var empresaRefId = obterIdReferenciaEmpresa();
+        var servicosIds = obterServicosSelecionadosIds();
+        var dataVal = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
+        var profissionalId = selectProfissional ? selectProfissional.value : "";
+
+        if (!empresaRefId) {
+            containerSlots.innerHTML = '<div class="alert alert-info small py-2 text-center my-1 w-100" role="alert"><i class="bi bi-info-circle me-1"></i> Selecione a empresa, a data e ao menos um serviço para ver os horários disponíveis.</div>';
             return;
         }
 
         if (!dataVal) {
-            containerSlots.innerHTML = `
-                <div class="text-muted small py-2 text-center w-100">
-                    <i class="bi bi-calendar-event me-1"></i> Selecione a data para consultar os horários disponíveis.
-                </div>`;
+            containerSlots.innerHTML = '<div class="text-muted small py-2 text-center w-100"><i class="bi bi-calendar-event me-1"></i> Selecione a data para consultar os horários disponíveis.</div>';
             return;
         }
 
-        containerSlots.innerHTML = `
-            <div class="text-muted small py-2 w-100 text-center">
-                <span class="spinner-border spinner-border-sm me-1" role="status"></span>
-                Consultando disponibilidade de profissionais e horários...
-            </div>`;
+        if (servicosIds.length === 0) {
+            containerSlots.innerHTML = '<div class="alert alert-info small py-2 text-center my-1 w-100" role="alert"><i class="bi bi-info-circle me-1"></i> Selecione ao menos um serviço para identificar os profissionais e horários disponíveis.</div>';
+            return;
+        }
 
-        const params = new URLSearchParams({
+        containerSlots.innerHTML = '<div class="text-muted small py-2 w-100 text-center"><span class="spinner-border spinner-border-sm me-1" role="status"></span>Consultando disponibilidade de profissionais e horários...</div>';
+
+        var params = new URLSearchParams({
             empresa_id: empresaRefId,
             data: dataVal,
             data_agendamento: dataVal,
@@ -584,11 +718,11 @@ document.addEventListener("DOMContentLoaded", function () {
         });
 
         try {
-            const resp = await fetch(`${urlApiHorarios}?${params.toString()}`);
-            if (!resp.ok) throw new Error(`Status ${resp.status}`);
+            var resp = await fetch(urlApiHorarios + "?" + params.toString());
+            if (!resp.ok) throw new Error("Status " + resp.status);
 
-            const res = await resp.json();
-            let listaHorarios = [];
+            var res = await resp.json();
+            var listaHorarios = [];
             if (Array.isArray(res)) {
                 listaHorarios = res;
             } else if (res && typeof res === "object") {
@@ -598,16 +732,19 @@ document.addEventListener("DOMContentLoaded", function () {
             containerSlots.innerHTML = "";
 
             if (listaHorarios.length > 0) {
-                listaHorarios.forEach((item) => {
-                    const horarioStr = typeof item === "object"
+                var botaoAlvo = null;
+                var horarioAlvo = "";
+
+                listaHorarios.forEach(function (item) {
+                    var horarioStr = typeof item === "object"
                         ? (item.horario || item.hora || item.hora_inicio)
                         : item;
-                    const isGap = typeof item === "object" ? !!item.is_gap : false;
-                    const duracaoMin = typeof item === "object" ? item.duracao_minutos : null;
+                    var isGap = typeof item === "object" ? Boolean(item.is_gap) : false;
+                    var duracaoMin = typeof item === "object" ? item.duracao_minutos : null;
 
                     if (!horarioStr) return;
 
-                    const btn = document.createElement("button");
+                    var btn = document.createElement("button");
                     btn.type = "button";
                     btn.dataset.isGap = isGap ? "true" : "false";
                     btn.className = isGap
@@ -616,71 +753,76 @@ document.addEventListener("DOMContentLoaded", function () {
                     btn.style.fontSize = "0.85rem";
 
                     if (isGap) {
-                        const infoTempo = duracaoMin ? ` (${duracaoMin}m)` : "";
-                        btn.title = `Janela de encaixe${infoTempo}`;
-                        btn.innerHTML = `${horarioStr} <span class="badge bg-warning text-dark rounded-pill ms-1" style="font-size: 0.65rem;">Encaixe</span>`;
+                        var infoTempo = duracaoMin ? (" (" + duracaoMin + "m)") : "";
+                        btn.title = "Janela de encaixe" + infoTempo;
+                        btn.innerHTML = horarioStr + ' <span class="badge bg-warning text-dark rounded-pill ms-1" style="font-size: 0.65rem;">Encaixe</span>';
                     } else {
                         btn.textContent = horarioStr;
                     }
 
-                    btn.addEventListener("click", () => selecionarSlotAvulso(btn, horarioStr));
+                    btn.addEventListener("click", function () { selecionarSlotAvulso(btn, horarioStr); });
                     containerSlots.appendChild(btn);
+
+                    if (horarioPreferencialPendente && String(horarioStr).trim() === horarioPreferencialPendente) {
+                        botaoAlvo = btn;
+                        horarioAlvo = horarioStr;
+                    }
                 });
+
+                if (botaoAlvo && horarioAlvo) {
+                    horarioPreferencialPendente = "";
+                    selecionarSlotAvulso(botaoAlvo, horarioAlvo);
+                }
             } else {
-                containerSlots.innerHTML = `
-                    <div class="text-muted small py-2 w-100 text-center">
-                        <i class="bi bi-calendar-x me-1"></i> Sem horários disponíveis para a data selecionada (verifique feriados, exceções ou escala).
-                    </div>`;
+                containerSlots.innerHTML = '<div class="text-muted small py-2 w-100 text-center"><i class="bi bi-calendar-x me-1"></i> Sem horários disponíveis para a data selecionada (verifique feriados, exceções ou escala).</div>';
             }
         } catch (err) {
             console.error("Erro ao consultar horários:", err);
-            containerSlots.innerHTML = `
-                <div class="text-danger small py-2 w-100 text-center">
-                    <i class="bi bi-exclamation-triangle me-1"></i> Falha ao consultar horários disponíveis. Tente novamente.
-                </div>`;
+            containerSlots.innerHTML = '<div class="text-danger small py-2 w-100 text-center"><i class="bi bi-exclamation-triangle me-1"></i> Falha ao consultar horários disponíveis. Tente novamente.</div>';
         }
     }
 
     function atualizarOpcoesProfissionais() {
-        const valorAnterior = selectProfissional.value;
-        const servicosSelIds = obterServicosSelecionadosIds();
+        var valorAnterior = profissionalPreferencialPendente || selectProfissional.value;
+        profissionalPreferencialPendente = "";
+        var servicosSelIds = obterServicosSelecionadosIds();
 
-        let listaFiltrada = profissionaisEmpresaAtual;
+        var listaFiltrada = profissionaisEmpresaAtual;
         if (servicosSelIds.length > 0 && profissionaisEmpresaAtual.length > 0) {
-            const comHabilidade = profissionaisEmpresaAtual.filter((prof) => {
-                const habs = Array.isArray(prof.servicos_ids) ? prof.servicos_ids.map(Number) : [];
-                return habs.length > 0 && servicosSelIds.every((srvId) => habs.includes(srvId));
+            var comHabilidade = profissionaisEmpresaAtual.filter(function (prof) {
+                var habs = Array.isArray(prof.servicos_ids) ? prof.servicos_ids.map(Number) : [];
+                return habs.length > 0 && servicosSelIds.every(function (srvId) { return habs.includes(srvId); });
             });
             if (comHabilidade.length > 0) {
                 listaFiltrada = comHabilidade;
             }
         }
 
-        selectProfissional.innerHTML = `<option value="">Qualquer profissional disponível</option>`;
-        listaFiltrada.forEach((prof) => {
-            const opt = document.createElement("option");
+        selectProfissional.innerHTML = '<option value="">Qualquer profissional disponível</option>';
+        listaFiltrada.forEach(function (prof) {
+            var opt = document.createElement("option");
             opt.value = prof.id;
-            opt.textContent = prof.cargo ? `${prof.nome} (${prof.cargo})` : prof.nome;
+            opt.textContent = prof.cargo ? (prof.nome + " (" + prof.cargo + ")") : prof.nome;
             selectProfissional.appendChild(opt);
         });
 
-        const aindaExiste = listaFiltrada.some((p) => String(p.id) === String(valorAnterior));
+        var aindaExiste = listaFiltrada.some(function (p) { return String(p.id) === String(valorAnterior); });
         selectProfissional.value = aindaExiste ? valorAnterior : "";
     }
 
     function atualizarComposicaoServicos() {
-        const checks = listaServicos.querySelectorAll("input[name='id_servico[]']:checked");
-        let totalDuracao = 0;
-        let totalPreco = 0;
+        var checks = listaServicos.querySelectorAll("input[name='id_servico[]']:checked");
+        var totalDuracao = 0;
+        var totalPreco = 0;
 
-        checks.forEach((chk) => {
+        checks.forEach(function (chk) {
             totalDuracao += Number(chk.dataset.duracao || 0);
             totalPreco += Number(chk.dataset.preco || 0);
         });
 
         if (checks.length > 0) {
             resumoComposicao.style.setProperty("display", "flex", "important");
-            textoDuracao.textContent = `${totalDuracao || 30} min`;
+            textoDuracao.textContent = (totalDuracao || 30) + " min";
             textoPreco.textContent = formatarMoeda(totalPreco);
             hiddenDuracao.value = totalDuracao || 30;
             hiddenPreco.value = totalPreco > 0 ? totalPreco.toFixed(2) : "";
@@ -695,53 +837,63 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function renderizarCatalogoEmpresa(empresaId) {
-        const dados = catalogoPorEmpresa[String(empresaId)] || { servicos: [], profissionais: [] };
-        const servicos = Array.isArray(dados.servicos) ? dados.servicos : [];
+        var dados = catalogoPorEmpresa[String(empresaId)] || { servicos: [], profissionais: [] };
+        var servicos = Array.isArray(dados.servicos) ? dados.servicos : [];
         profissionaisEmpresaAtual = Array.isArray(dados.profissionais) ? dados.profissionais : [];
+
+        var dataSel = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
+        var empAgendamento = (agendamentoAbertoAtual && agendamentoAbertoAtual.empresa_id != null)
+            ? String(agendamentoAbertoAtual.empresa_id).trim()
+            : "";
+        var dataAgendamento = (agendamentoAbertoAtual && agendamentoAbertoAtual.data_iso)
+            ? String(agendamentoAbertoAtual.data_iso).trim()
+            : "";
+
+        var aplicaPreSelecao = Boolean(
+            agendamentoAbertoAtual
+            && Array.isArray(agendamentoAbertoAtual.servico_ids)
+            && (!empAgendamento || empAgendamento === String(empresaId).trim() || empAgendamento === String(obterIdReferenciaEmpresa()).trim())
+            && (!dataAgendamento || dataAgendamento === dataSel)
+        );
+
+        var servicosPreSel = aplicaPreSelecao
+            ? agendamentoAbertoAtual.servico_ids.map(Number)
+            : [];
 
         listaServicos.innerHTML = "";
         if (servicos.length === 0) {
-            listaServicos.innerHTML = `
-                <div class="text-muted small py-2 px-3 bg-light rounded-3">
-                    Nenhum serviço específico cadastrado para esta empresa.
-                </div>
-            `;
+            listaServicos.innerHTML = '<div class="text-muted small py-2 px-3 bg-light rounded-3">Nenhum serviço específico cadastrado para esta empresa.</div>';
         } else {
-            servicos.forEach((srv) => {
-                const dur = Number(srv.duracao_minutos || 30);
-                const preco = Number(srv.preco || 0);
-                const itemId = `srv_avulso_${srv.id}`;
-                const wrapper = document.createElement("label");
+            servicos.forEach(function (srv) {
+                var dur = Number(srv.duracao_minutos || 30);
+                var preco = Number(srv.preco || 0);
+                var itemId = "srv_avulso_" + srv.id;
+                var marcado = servicosPreSel.includes(Number(srv.id));
+                var wrapper = document.createElement("label");
                 wrapper.className = "d-flex align-items-center justify-content-between border rounded-3 px-3 py-2 bg-light-subtle";
                 wrapper.style.cursor = "pointer";
                 wrapper.htmlFor = itemId;
 
-                wrapper.innerHTML = `
-                    <div class="d-flex align-items-center gap-2">
-                        <input class="form-check-input m-0"
-                               type="checkbox"
-                               id="${itemId}"
-                               name="id_servico[]"
-                               value="${srv.id}"
-                               data-duracao="${dur}"
-                               data-preco="${preco}">
-                        <div>
-                            <div class="fw-semibold text-dark small">${srv.nome}</div>
-                            <small class="text-muted" style="font-size: 0.72rem;">${dur} min</small>
-                        </div>
-                    </div>
-                    <span class="badge bg-primary-subtle text-primary rounded-pill px-2.5 py-1 fw-semibold" style="font-size: 0.74rem;">
-                        ${preco > 0 ? formatarMoeda(preco) : "A consultar"}
-                    </span>
-                `;
+                wrapper.innerHTML =
+                    '<div class="d-flex align-items-center gap-2">' +
+                        '<input class="form-check-input m-0" type="checkbox" id="' + itemId + '" name="id_servico[]" value="' + srv.id + '" data-duracao="' + dur + '" data-preco="' + preco + '"' + (marcado ? " checked" : "") + '>' +
+                        '<div>' +
+                            '<div class="fw-semibold text-dark small">' + srv.nome + '</div>' +
+                            '<small class="text-muted" style="font-size: 0.72rem;">' + dur + ' min</small>' +
+                        '</div>' +
+                    '</div>' +
+                    '<span class="badge bg-primary-subtle text-primary rounded-pill px-2.5 py-1 fw-semibold" style="font-size: 0.74rem;">' +
+                        (preco > 0 ? formatarMoeda(preco) : "A consultar") +
+                    '</span>';
                 listaServicos.appendChild(wrapper);
             });
 
-            listaServicos.querySelectorAll("input[name='id_servico[]']").forEach((chk) => {
+            listaServicos.querySelectorAll("input[name='id_servico[]']").forEach(function (chk) {
                 chk.addEventListener("change", atualizarComposicaoServicos);
             });
         }
 
+        renderizarAvisoEmpresaSeAplicavel();
         atualizarComposicaoServicos();
     }
 
@@ -753,10 +905,20 @@ document.addEventListener("DOMContentLoaded", function () {
             e.target.value = aplicarMascaraCpf(e.target.value);
             if (hiddenAcaoExistente) hiddenAcaoExistente.value = "";
             if (somenteDigitos(e.target.value).length === 11) {
-                verificarCpfAutomaticamente();
+                pesquisarDadosPorCpf(false);
+            } else {
+                ultimoCpfPesquisado = "";
+                ultimaChavePreAgendamentoPesquisada = "";
+                agendamentoAbertoAtual = null;
+                limparAvisoEmpresa();
             }
         });
-        inputCpf.addEventListener("blur", verificarCpfAutomaticamente);
+        inputCpf.addEventListener("blur", function () {
+            pesquisarDadosPorCpf(false);
+        });
+        if (somenteDigitos(inputCpf.value).length === 11) {
+            pesquisarDadosPorCpf(false);
+        }
     }
 
     if (inputWhatsapp) {
@@ -770,29 +932,48 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (selectEmpresa) {
         selectEmpresa.addEventListener("change", function (e) {
+            if (hiddenAcaoExistente) hiddenAcaoExistente.value = "";
+            ultimaChavePreAgendamentoPesquisada = "";
+            agendamentoAbertoAtual = null;
+            limparAvisoEmpresa();
             renderizarCatalogoEmpresa(e.target.value);
+            if (inputCpf && somenteDigitos(inputCpf.value).length === 11 && inputData && inputData.value) {
+                pesquisarPreAgendamentoPorCpfEmpresaData(true);
+            }
         });
         if (selectEmpresa.value) {
             renderizarCatalogoEmpresa(selectEmpresa.value);
         }
     }
 
+    if (inputData) {
+        inputData.addEventListener("change", function () {
+            if (hiddenAcaoExistente) hiddenAcaoExistente.value = "";
+            ultimaChavePreAgendamentoPesquisada = "";
+            agendamentoAbertoAtual = null;
+            limparAvisoEmpresa();
+            atualizarHorariosAvulso();
+            if (inputCpf && somenteDigitos(inputCpf.value).length === 11 && selectEmpresa && selectEmpresa.value && inputData.value) {
+                pesquisarPreAgendamentoPorCpfEmpresaData(true);
+            }
+        });
+    }
+
     if (selectProfissional) {
         selectProfissional.addEventListener("change", atualizarHorariosAvulso);
     }
 
-    if (inputData) {
-        inputData.addEventListener("change", atualizarHorariosAvulso);
-    }
-
     if (form) {
         form.addEventListener("submit", function (e) {
-            const dataVal = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
+            var dataVal = (inputData && inputData.value ? inputData.value.split("T")[0] : "").trim();
             if (!dataVal || !horarioSelecionadoStr) {
                 e.preventDefault();
+                if (containerSlots) {
+                    containerSlots.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
                 return;
             }
-            hiddenDataHora.value = `${dataVal} ${horarioSelecionadoStr}`;
+            hiddenDataHora.value = dataVal + " " + horarioSelecionadoStr;
         });
     }
 });

@@ -298,7 +298,6 @@ def api_horarios_disponiveis():
         if not empresa_id or not data_str:
             return jsonify({'sucesso': False, 'mensagem': 'Empresa e Data são obrigatórias.'}), 400
 
-        # 🛡️ BLINDAEM DE DATA: Remove espaços e descarta qualquer parte de hora ISO (ex: '2026-11-01T00:00:00')
         data_limpa = str(data_str).strip().split('T')[0]
 
         try:
@@ -320,9 +319,46 @@ def api_horarios_disponiveis():
         else:
             horarios_lista, colaboradores_por_servico = resultado_motor
 
+        # Libera slots que faziam parte de atendimentos já concluídos/finalizados com antecedência
+        inicio_dia = datetime.combine(data_consulta, time.min)
+        fim_dia = datetime.combine(data_consulta, time.max)
+        itens_concluidos = (
+            db.session.query(AghAgendamentoItem)
+            .join(AghAgendamento, AghAgendamentoItem.agendamento_id == AghAgendamento.id)
+            .filter(
+                AghAgendamento.empresa_id == empresa_id,
+                AghAgendamentoItem.data_hora_inicio >= inicio_dia,
+                AghAgendamentoItem.data_hora_inicio <= fim_dia,
+                AghAgendamentoItem.status_item.in_(['concluido', 'finalizado', 'concluído']),
+            )
+            .all()
+        )
+
+        horarios_existentes = set()
+        for h in (horarios_lista or []):
+            val = h.get('horario') or h.get('hora') or h.get('hora_inicio') if isinstance(h, dict) else h
+            if val:
+                horarios_existentes.add(str(val).strip()[:5])
+
+        slots_liberados = []
+        for it in itens_concluidos:
+            if profissional_id and str(getattr(it, 'colaborador_id_contrato', '') or '').strip() != str(profissional_id).strip():
+                continue
+            fim_real = getattr(it, 'data_hora_fim_real', None)
+            fim_prev = getattr(it, 'data_hora_fim', None)
+            if fim_real and fim_prev and fim_real < fim_prev and getattr(it, 'data_hora_inicio', None):
+                slot_str = it.data_hora_inicio.strftime('%H:%M')
+                if slot_str not in horarios_existentes:
+                    horarios_existentes.add(slot_str)
+                    slots_liberados.append(slot_str)
+
+        if slots_liberados:
+            horarios_lista = sorted(list(horarios_lista or []) + slots_liberados, key=lambda x: (
+                x.get('horario') or x.get('hora') or x.get('hora_inicio') if isinstance(x, dict) else str(x)
+            ))
+
         print(f"📦 [API HORÁRIOS] Retornando {len(horarios_lista)} horários para o dia {data_limpa}")
 
-        # Tratamento seguro para evitar quebra de atributo em 'c'
         colaboradores_seguro = {}
         if isinstance(colaboradores_por_servico, dict):
             for k, v in colaboradores_por_servico.items():
@@ -334,7 +370,7 @@ def api_horarios_disponiveis():
                         elif isinstance(c, dict) and 'id' in c:
                             lista_ids.append(c['id'])
                         else:
-                            lista_ids.append(c) # Fallback caso seja o próprio ID
+                            lista_ids.append(c)
                 colaboradores_seguro[str(k)] = lista_ids
 
         return jsonify({
@@ -10772,6 +10808,7 @@ def criar_agendamento_avulso():
         return redirect(url_for('agenda.pagina_agendamento_avulso'))
 
     id_ref_local = empresa_ese.local_id or empresa_ese.id
+    ids_empresa_validos = {int(empresa_id), int(id_ref_local)}
 
     # 1. Se já possui vínculo ativo no módulo Agenda, grava o cookie e direciona para a entrada padrão
     if verificar_vinculo_modulo_ativo(cpf_hash, 'agenda'):
@@ -10779,7 +10816,7 @@ def criar_agendamento_avulso():
         resp = make_response(redirect(url_for('agenda.index_agenda')))
         return aplicar_cookie_agenda_habilitado(resp)
 
-    # 2. Histórico do cpf_hash na fila de ativação
+    # 2. Histórico do cpf_hash na fila de ativação (prioriza registro vinculado à empresa selecionada)
     registro_fila = (
         ModFilaAtivacaoCliente.query
         .filter(ModFilaAtivacaoCliente.cpf_hash == cpf_hash)
@@ -10797,11 +10834,22 @@ def criar_agendamento_avulso():
 
     ag_aberto_obj = None
     if registro_fila and registro_fila.agendamento_id:
-        ag_cand = AghAgendamento.query.get(registro_fila.agendamento_id)
-        if ag_cand and (ag_cand.status or '').lower() in {'confirmado', 'pendente', 'agendado'}:
+        ag_cand = db.session.get(AghAgendamento, registro_fila.agendamento_id)
+        if (
+            ag_cand
+            and int(ag_cand.empresa_id) in ids_empresa_validos
+            and (ag_cand.status or '').lower() in {'confirmado', 'pendente', 'agendado', 'aguardando'}
+        ):
             ag_aberto_obj = ag_cand
 
     if ag_aberto_obj and acao_existente not in {'reagendar', 'novo'}:
+        servicos_atuais_ids = [
+            it.servico_id for it in (ag_aberto_obj.itens or []) if getattr(it, 'servico_id', None) is not None
+        ]
+        prof_atual_id = ''
+        if ag_aberto_obj.itens:
+            prof_atual_id = str(getattr(ag_aberto_obj.itens[0], 'colaborador_id_contrato', '') or '').strip()
+
         empresas_ordenadas = _listar_empresas_agenda_ordenadas()
         catalogo_empresas_avulso = _montar_catalogo_empresas_avulso(empresas_ordenadas)
         return render_template(
@@ -10820,7 +10868,12 @@ def criar_agendamento_avulso():
             agendamento_aberto={
                 'fila_id': registro_fila.id,
                 'agendamento_id': ag_aberto_obj.id,
+                'empresa_id': empresa_id,
+                'data_iso': ag_aberto_obj.data_hora_inicio.strftime('%Y-%m-%d') if ag_aberto_obj.data_hora_inicio else '',
+                'hora_str': ag_aberto_obj.data_hora_inicio.strftime('%H:%M') if ag_aberto_obj.data_hora_inicio else '',
                 'data_hora': ag_aberto_obj.data_hora_inicio.strftime('%d/%m/%Y às %H:%M') if ag_aberto_obj.data_hora_inicio else '',
+                'servico_ids': servicos_atuais_ids,
+                'profissional_id': prof_atual_id,
                 'status': ag_aberto_obj.status,
             },
             link_ativacao=None,
@@ -10898,48 +10951,70 @@ def criar_agendamento_avulso():
     preco_cobrado_final = preco_total if preco_total > 0 else float(preco_form or 0.0)
 
     try:
-        novo_agendamento = AghAgendamento(
-            empresa_id=id_ref_local,
-            cliente_id=None,
-            beneficiario_id=None,
-            valor_total=preco_cobrado_final,
-            data_hora_inicio=data_inicio,
-            data_hora_fim=data_hora_fim_total,
-            status='confirmado',
-            tipo_origem='avulso',
-        )
-        db.session.add(novo_agendamento)
-        db.session.flush()
-
-        for item in itens_planejados:
-            novo_item = AghAgendamentoItem(
-                agendamento_id=novo_agendamento.id,
-                servico_id=item['servico_id'],
-                colaborador_id_contrato=str(item['contrato_id']),
-                ordem_execucao=item['ordem_execucao'],
-                duracao_minutos=int(item['duracao_minutos']),
-                data_hora_inicio=item['inicio'],
-                data_hora_fim=item['fim'],
-                preco_unitario=item['preco_unitario'],
-                status_item=item['status_item'],
-            )
-            db.session.add(novo_item)
-
+        eh_reagendamento_direto = bool(ag_aberto_obj and acao_existente == 'reagendar')
         agora_utc = datetime.now(timezone.utc)
-        if ag_aberto_obj and acao_existente == 'reagendar':
-            AghAgendamentoItem.query.filter_by(agendamento_id=ag_aberto_obj.id).delete()
-            db.session.delete(ag_aberto_obj)
+
+        if eh_reagendamento_direto:
+            ag_alvo = ag_aberto_obj
+            ag_alvo.empresa_id = id_ref_local
+            ag_alvo.valor_total = preco_cobrado_final
+            ag_alvo.data_hora_inicio = data_inicio
+            ag_alvo.data_hora_fim = data_hora_fim_total
+            ag_alvo.status = 'confirmado'
+
+            AghAgendamentoItem.query.filter_by(agendamento_id=ag_alvo.id).delete()
+            for item in itens_planejados:
+                novo_item = AghAgendamentoItem(
+                    agendamento_id=ag_alvo.id,
+                    servico_id=item['servico_id'],
+                    colaborador_id_contrato=str(item['contrato_id']),
+                    ordem_execucao=item['ordem_execucao'],
+                    duracao_minutos=int(item['duracao_minutos']),
+                    data_hora_inicio=item['inicio'],
+                    data_hora_fim=item['fim'],
+                    preco_unitario=item['preco_unitario'],
+                    status_item=item['status_item'],
+                )
+                db.session.add(novo_item)
 
             registro_fila.nome = nome_cli
             registro_fila.whatsapp = whatsapp_cli
             if email_cli:
                 registro_fila.email = email_cli
-            registro_fila.agendamento_id = novo_agendamento.id
+            registro_fila.agendamento_id = ag_alvo.id
             registro_fila.ultimo_agendamento_avulso_em = agora_utc
             registro_fila.data_disparo = agora_utc
             registro_fila.data_expiracao = agora_utc + timedelta(hours=24)
             total_avulsos = int(registro_fila.qtd_agendamentos_avulsos or 1)
+            agendamento_resultado = ag_alvo
         else:
+            novo_agendamento = AghAgendamento(
+                empresa_id=id_ref_local,
+                cliente_id=None,
+                beneficiario_id=None,
+                valor_total=preco_cobrado_final,
+                data_hora_inicio=data_inicio,
+                data_hora_fim=data_hora_fim_total,
+                status='confirmado',
+                tipo_origem='avulso',
+            )
+            db.session.add(novo_agendamento)
+            db.session.flush()
+
+            for item in itens_planejados:
+                novo_item = AghAgendamentoItem(
+                    agendamento_id=novo_agendamento.id,
+                    servico_id=item['servico_id'],
+                    colaborador_id_contrato=str(item['contrato_id']),
+                    ordem_execucao=item['ordem_execucao'],
+                    duracao_minutos=int(item['duracao_minutos']),
+                    data_hora_inicio=item['inicio'],
+                    data_hora_fim=item['fim'],
+                    preco_unitario=item['preco_unitario'],
+                    status_item=item['status_item'],
+                )
+                db.session.add(novo_item)
+
             qtd_anterior = int(registro_fila.qtd_agendamentos_avulsos or 0) if registro_fila else 0
             total_avulsos = qtd_anterior + 1
             novo_fila = ModFilaAtivacaoCliente(
@@ -10955,6 +11030,7 @@ def criar_agendamento_avulso():
                 data_tentativa_abertura=None,
             )
             db.session.add(novo_fila)
+            agendamento_resultado = novo_agendamento
 
         db.session.commit()
     except Exception:
@@ -10977,7 +11053,7 @@ def criar_agendamento_avulso():
         empresas=empresas_ordenadas,
         catalogo_empresas_avulso=catalogo_empresas_avulso,
         concluido=True,
-        agendamento=novo_agendamento,
+        agendamento=agendamento_resultado,
         total_avulsos=total_avulsos,
         dados_solicitante=dados_solicitante,
         link_ativacao=link_ativacao,
