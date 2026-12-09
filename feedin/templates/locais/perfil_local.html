@@ -185,50 +185,51 @@
     <div class="row">
         <div class="col-lg-8">
 
-            {# 💬 NOVA SEÇÃO: AVALIAÇÕES E DEPOIMENTOS DA COMUNIDADE #}
+{# 💬 RELATO SORTEADO DO ESTABELECIMENTO #}
             <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 bg-white">
-                <div class="d-flex items-center justify-content-between mb-3 border-bottom pb-2">
+                <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-2">
                     <h5 class="fw-bold mb-0 text-secondary" style="font-size: 1.1rem;">
-                        <i class="bi bi-chat-square-quote-fill me-2" style="color: {{ local.cor_primaria if local.cor_primaria else '#6c757d' }};"></i>Relatos do Estabelecimento
+                        <i class="bi bi-chat-square-quote-fill me-2" style="color: {{ local.cor_primaria if local.cor_primaria else '#6c757d' }};"></i>Relato do Estabelecimento
                     </h5>
-                    <span class="badge bg-light text-muted border rounded-pill">✨ Avaliações Recentes</span>
+                    <span class="badge bg-light text-muted border rounded-pill">✨ Destaque da Comunidade</span>
                 </div>
 
-                {% if avaliacoes %}
-                    <div class="row g-3">
-                        {% for avaliacao in avaliacoes %}
-                            <div class="col-12">
-                                <blockquote class="p-3 rounded-4 border-0 mb-0 position-relative animate__animated animate__fadeIn"
-                                            style="background-color: #f8f9fa; border-left: 4px solid {{ local.cor_primaria if local.cor_primaria else '#6c757d' }} !important;">
+                {% if avaliacoes and avaliacoes|length > 0 %}
+                    {% set avaliacao = avaliacoes[0] %}
+                    {% set autor_relato = usuarios_relatos_map.get(avaliacao.id_usuario) if usuarios_relatos_map is defined else None %}
+                    <blockquote class="p-3 rounded-4 border-0 mb-0"
+                                style="background-color: #f8f9fa; border-left: 4px solid {{ local.cor_primaria if local.cor_primaria else '#6c757d' }} !important;">
+                        <p class="text-secondary mb-3" style="font-size: 0.92rem; font-style: italic;">
+                            "{{ avaliacao.feedback }}"
+                        </p>
 
-                                    <p class="text-secondary italic mb-3" style="font-size: 0.9rem; font-style: italic;">
-                                        "{{ avaliacao.comentario }}"
-                                    </p>
-
-                                    <div class="d-flex align-items-center justify-content-between pt-2 border-t border-light border-top">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <img src="{{ url_for('servir_foto_perfil', usuario_id=avaliacao.id_criador) }}"
-                                                 class="rounded-circle border"
-                                                 width="32" height="32"
-                                                 style="object-fit: cover;">
-                                            <div>
-                                                <h6 class="mb-0 small fw-bold text-dark">
-                                                    {{ avaliacao.criador.perfil.nome_completo if avaliacao.criador and avaliacao.criador.perfil else avaliacao.criador.username }}
-                                                </h6>
-                                                <small class="text-muted" style="font-size: 0.65rem;">@{{ avaliacao.criador.username }}</small>
-                                            </div>
-                                        </div>
-                                        <span class="badge bg-warning-subtle text-warning-emphasis rounded-pill px-2 py-1 style-stars font-medium" style="font-size: 0.7rem;">
-                                            ⭐ {{ avaliacao.nota }} / 5
-                                        </span>
-                                    </div>
-                                </blockquote>
+                        <div class="d-flex align-items-center justify-content-between pt-2 border-top border-light">
+                            <div class="d-flex align-items-center gap-2">
+                                <img src="{{ url_for('servir_foto_perfil', usuario_id=avaliacao.id_usuario) }}"
+                                     class="rounded-circle border"
+                                     width="32" height="32"
+                                     style="object-fit: cover;">
+                                <div>
+                                    <h6 class="mb-0 small fw-bold text-dark">
+                                        {% if autor_relato %}
+                                            {{ autor_relato.perfil.nome_completo if autor_relato.perfil and autor_relato.perfil.nome_completo else autor_relato.username }}
+                                        {% else %}
+                                            Membro #{{ avaliacao.id_usuario }}
+                                        {% endif %}
+                                    </h6>
+                                    {% if autor_relato %}
+                                        <small class="text-muted" style="font-size: 0.65rem;">@{{ autor_relato.username }}</small>
+                                    {% endif %}
+                                </div>
                             </div>
-                        {% endfor %}
-                    </div>
+                            <span class="badge bg-warning-subtle text-warning-emphasis rounded-pill px-2 py-1" style="font-size: 0.72rem;">
+                                ⭐ {{ avaliacao.nota }} / 5
+                            </span>
+                        </div>
+                    </blockquote>
                 {% else %}
                     <div class="py-3 text-center">
-                        <p class="text-muted mb-0 small"><i class="bi bi-chat-dots me-1"></i> Nenhuma avaliação estruturada ainda. Registre uma nota no painel acima para inaugurar as memórias deste local!</p>
+                        <p class="text-muted mb-0 small"><i class="bi bi-chat-dots me-1"></i> Nenhum relato estruturado ainda. Registre uma nota no painel acima para inaugurar as memórias deste local!</p>
                     </div>
                 {% endif %}
             </div>
@@ -242,7 +243,7 @@
                     </small>
                 </div>
 
-                {% if total_atividades is defined and atividades|length < total_atividades %}
+                {% if posts_ocultos_por_tema is defined and posts_ocultos_por_tema > 0 %}
                     <button type="button"
                             onclick="abrirModalTagsOcultas({{ local.id }})"
                             class="btn btn-sm btn-light text-secondary border shadow-sm p-2 d-flex align-items-center gap-2"
@@ -719,6 +720,93 @@ async function prepararSeguirDireto(localId, jaSegue = false, epocasIds = []) {
     } catch (erro) {
         console.error("Erro na requisição seguir_local:", erro);
         alert("Erro de comunicação com o servidor.");
+    }
+}
+
+function obterCsrfToken() {
+    return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || document.querySelector('input[name="csrf_token"]')?.value
+        || '';
+}
+
+async function abrirModalTagsOcultas(localId) {
+    const modalEl = document.getElementById('modalTagsOcultas');
+    const listaEl = document.getElementById('lista-tags-ocultas');
+    if (!modalEl || !listaEl) return;
+
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+    listaEl.innerHTML = `
+        <div class="text-center py-3 text-muted small">
+            <div class="spinner-border spinner-border-sm text-primary" role="status"></div> Buscando temas...
+        </div>
+    `;
+
+    try {
+        const resp = await fetch(`/api/local/${localId}/tags_ocultas`, { cache: 'no-store' });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.erro || `HTTP ${resp.status}`);
+
+        if (!Array.isArray(data) || data.length === 0) {
+            listaEl.innerHTML = `
+                <div class="text-center py-3 text-muted small">
+                    Nenhum tema oculto encontrado para este local.
+                </div>
+            `;
+            return;
+        }
+
+        listaEl.innerHTML = '';
+        data.forEach(tag => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-outline-primary btn-sm rounded-3 d-flex justify-content-between align-items-center text-start px-3 py-2';
+            btn.innerHTML = `
+                <span class="fw-semibold">
+                    <i class="bi bi-hash me-1"></i>${tag.nome}
+                    <small class="text-muted ms-1">(${tag.categoria || 'Gosto'})</small>
+                </span>
+                <span class="badge bg-primary-subtle text-primary rounded-pill">${tag.total}</span>
+            `;
+            btn.addEventListener('click', () => seguirTagDireto(tag.id, btn));
+            listaEl.appendChild(btn);
+        });
+    } catch (err) {
+        console.error('[TAGS OCULTAS] Erro ao buscar:', err);
+        listaEl.innerHTML = `
+            <div class="text-center py-3 text-danger small">
+                Não foi possível carregar os temas ocultos.
+            </div>
+        `;
+    }
+}
+
+async function seguirTagDireto(tagId, botaoEl) {
+    if (botaoEl) botaoEl.disabled = true;
+    const csrfToken = obterCsrfToken();
+
+    try {
+        const resp = await fetch(`/api/seguir_tag_direto/${tagId}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+            }
+        });
+
+        const data = await resp.json();
+        console.log('[SEGUIR TAG] Resposta:', resp.status, data);
+
+        if (resp.ok && data.sucesso) {
+            window.location.href = window.location.pathname + window.location.search;
+        } else {
+            alert(data.mensagem || 'Não foi possível seguir o tema.');
+            if (botaoEl) botaoEl.disabled = false;
+        }
+    } catch (err) {
+        console.error('[SEGUIR TAG] Erro na requisição:', err);
+        alert('Erro ao seguir o tema. Veja o console (F12).');
+        if (botaoEl) botaoEl.disabled = false;
     }
 }
 

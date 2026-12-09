@@ -198,10 +198,20 @@ def perfil_local(local_id):
     database.session.rollback()
 
     import random
-    from feedin.models import Local, VinculoUsuarioLocal, AtividadeLocal, Taxonomia, Postagem, postagem_tags, Epoca
-    from feedin.modules.empresa.models import EseProcessoClaim, EseEmpresa
+    from sqlalchemy import func
     from sqlalchemy.orm import joinedload
-
+    from feedin.models import (
+        Local,
+        VinculoUsuarioLocal,
+        AtividadeLocal,
+        Taxonomia,
+        Postagem,
+        postagem_tags,
+        Epoca,
+        AvaliacaoLocal,
+        Usuario,
+    )
+    from feedin.modules.empresa.models import EseProcessoClaim, EseEmpresa
 
     # OTIMIZAÇÃO: Traz o local e já carrega os relacionamentos
     local = Local.query.get_or_404(local_id)
@@ -281,27 +291,36 @@ def perfil_local(local_id):
         joinedload(Postagem.tags_afinidade)
     ).all()
 
-    total_posts_reais = len(postagens_totais_local)
+    # Deduplica por ID para evitar contagem inflamada por múltiplas tags/joins
+    postagens_unicas_map = {p.id: p for p in postagens_totais_local}
+    total_posts_reais = len(postagens_unicas_map)
     posts_exibidos_contador = 0
+    posts_ocultos_por_tema = 0
 
     meus_interesses_ids = []
     if current_user.is_authenticated and hasattr(current_user.perfil, 'tags_seguidas'):
         meus_interesses_ids = [t.id for t in current_user.perfil.tags_seguidas]
 
+    # Extrai os IDs das tags seguidas UMA ÚNICA VEZ antes do loop
+    tags_usuario_segue = (
+        {t.id for t in current_user.interesses.all()}
+        if current_user.is_authenticated else set()
+    )
+
     cards_de_respiro_restantes = 0
 
-    for p in postagens_totais_local:
-        e_o_autor = (current_user.is_authenticated and p.id_usuario == current_user.id)
+    for p in postagens_unicas_map.values():
+        tags_da_postagem = {t.id for t in p.tags_afinidade}
 
-        tags_da_postagem = set(t.id for t in p.tags_afinidade)
-        tags_usuario_segue = set(t.id for t in current_user.interesses) if current_user.is_authenticated else set()
+        # Postagens sem tags são privadas e não entram na linha do tempo do local
+        if not tags_da_postagem:
+            continue
 
-        liberado_por_vinculo = e_o_autor or usuario_segue
-        liberado_por_tag = not tags_da_postagem or bool(tags_da_postagem & tags_usuario_segue)
+        # Basta o usuário seguir ao menos uma tag da postagem para ela ser exibida
+        liberado = bool(tags_da_postagem & tags_usuario_segue)
 
-        if liberado_por_vinculo or liberado_por_tag:
+        if liberado:
             posts_exibidos_contador += 1
-
             anuncio_gerado = None
 
             if cards_de_respiro_restantes > 0:
@@ -339,10 +358,37 @@ def perfil_local(local_id):
                 'pessoas_marcadas': p.pessoas_marcadas_confirmadas,
                 'id_usuario': p.id_usuario
             })
+        else:
+            posts_ocultos_por_tema += 1
 
     atividades = sorted(atividades_formatadas, key=lambda x: x['data_criacao'], reverse=True)
 
-    # 5. RENDERIZAÇÃO NO TEMPLATE TRADICIONAL (Caso não seja empresa homologada)
+    # 5. Relatos aleatórios do estabelecimento (SQLite)
+    # 🔎 DIAGNÓSTICO DE AVALIAÇÕES DO LOCAL
+    todas_do_local = AvaliacaoLocal.query.filter_by(id_local=local.id).all()
+
+    relatos_estabelecimento = (
+        AvaliacaoLocal.query.filter(
+            AvaliacaoLocal.id_local == local.id,
+            AvaliacaoLocal.feedback.isnot(None),
+            func.trim(AvaliacaoLocal.feedback) != ''
+        )
+        .order_by(func.random())
+        .limit(1)
+        .all()
+    )
+
+    ids_usuarios_relatos = [r.id_usuario for r in relatos_estabelecimento if r.id_usuario]
+    usuarios_relatos_map = {}
+    if ids_usuarios_relatos:
+        usuarios_relatos = (
+            Usuario.query.options(joinedload(Usuario.perfil))
+            .filter(Usuario.id.in_(set(ids_usuarios_relatos)))
+            .all()
+        )
+        usuarios_relatos_map = {u.id: u for u in usuarios_relatos}
+
+    # 6. RENDERIZAÇÃO NO TEMPLATE TRADICIONAL (Caso não seja empresa homologada)
     return render_template('locais/perfil_local.html',
                            local=local,
                            atividades=atividades,
@@ -356,7 +402,10 @@ def perfil_local(local_id):
                            meus_interesses_ids=meus_interesses_ids,
                            rating_data=local.get_rating_data(),
                            status_claim=status_atual,
-                           epocas_todas=epocas_todas)
+                           epocas_todas=epocas_todas,
+                           avaliacoes=relatos_estabelecimento,
+                           posts_ocultos_por_tema=posts_ocultos_por_tema,
+                           usuarios_relatos_map=usuarios_relatos_map)
 
 
 @current_app.route('/alterar-senha', methods=['GET', 'POST'])
