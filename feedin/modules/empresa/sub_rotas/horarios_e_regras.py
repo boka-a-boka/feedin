@@ -362,85 +362,147 @@ def parametros_operacao(empresa_id: int):
 # =====================================================================
 # 🛠️ FUNÇÃO DE SERVIÇO: processar_gravacao_excecao (Isolada)
 # =====================================================================
-def processar_gravacao_excecao(empresa_id: str, contrato_id: str | None, form_data: dict) -> EseExcecaoCalendario:
-    """
-    Processa, valida e persiste registros de exceção de calendário e recessos
-    tanto para a Empresa (quando contrato_id for None) quanto para um Colaborador.
-    """
-    origem = EseOrigemExcecaoEnum.COLABORADOR if contrato_id else EseOrigemExcecaoEnum.EMPRESA
-    usuario_logado_id = getattr(current_user, 'id', None)
+def _parse_hora_opcional(valor: str | None) -> time | None:
+    if not valor:
+        return None
+    texto = valor.strip()
+    if not texto:
+        return None
+    return time.fromisoformat(texto)
 
-    # 2. Processamento e Validação de Datas
-    dt_inicio_str = form_data.get('data_inicio', '').strip()
-    dt_fim_str = form_data.get('data_fim', '').strip() or dt_inicio_str
 
+def processar_gravacao_excecao(
+    empresa_id: str | int,
+    contrato_id: str | int | None,
+    form_data: dict,
+    *,
+    aprovacao_automatica: bool = True,
+) -> EseExcecaoCalendario:
+    """
+    Processa, valida e persiste registros em `ese_excecao_calendario`
+    para a Empresa (contrato_id=None) ou para um Colaborador específico (PK do contrato).
+    """
+    excecao_id = (form_data.get('excecao_id') or '').strip() or None
+    contrato_id_str = (
+        str(contrato_id).strip()
+        if contrato_id is not None and str(contrato_id).strip()
+        else None
+    )
+    origem = EseOrigemExcecaoEnum.COLABORADOR if contrato_id_str else EseOrigemExcecaoEnum.EMPRESA
+
+    motivo_titulo = (
+        form_data.get('motivo_titulo')
+        or form_data.get('motivo')
+        or ''
+    ).strip()
+    if not motivo_titulo:
+        raise ValueError("O título / motivo é obrigatório.")
+
+    dt_inicio_str = (form_data.get('data_inicio') or form_data.get('data') or '').strip()
+    dt_fim_str = (form_data.get('data_fim') or '').strip() or dt_inicio_str
     if not dt_inicio_str:
         raise ValueError("A data inicial é obrigatória.")
 
     dt_inicio = date.fromisoformat(dt_inicio_str)
     dt_fim = date.fromisoformat(dt_fim_str)
-
     if dt_fim < dt_inicio:
         raise ValueError("A data final não pode ser anterior à data inicial.")
 
-    # 3. Leitura e Estruturação das Regras de Expediente
-    trabalha = form_data.get('trabalha') == '1'
+    considera_horario = str(form_data.get('considera_horario') or '').strip().lower() in ('true', '1', 'on')
+    hora_ini_exc = None
+    hora_fim_exc = None
 
-    ini_exp, ini_int, fim_int, fim_exp = None, None, None, None
+    trabalha = False
+    ini_exp = ini_int = fim_int = fim_exp = None
 
-    if trabalha:
-        p1_in_str = form_data.get('p1_entrada', '').strip()
-        p1_out_str = form_data.get('p1_saida', '').strip()
-        p2_in_str = form_data.get('p2_entrada', '').strip()
-        p2_out_str = form_data.get('p2_saida', '').strip()
+    if considera_horario:
+        dt_fim = dt_inicio
+        hora_ini_exc = _parse_hora_opcional(
+            form_data.get('hora_inicio_excecao') or form_data.get('hora_inicio')
+        )
+        hora_fim_exc = _parse_hora_opcional(
+            form_data.get('hora_fim_excecao') or form_data.get('hora_fim')
+        )
 
-        p1_in = time.fromisoformat(p1_in_str) if p1_in_str else None
-        p1_out = time.fromisoformat(p1_out_str) if p1_out_str else None
-        p2_in = time.fromisoformat(p2_in_str) if p2_in_str else None
-        p2_out = time.fromisoformat(p2_out_str) if p2_out_str else None
+        if not hora_ini_exc or not hora_fim_exc:
+            raise ValueError("Informe a faixa de horário inicial e final para ausência parcial.")
+        if hora_fim_exc <= hora_ini_exc:
+            raise ValueError("A hora final da ausência deve ser posterior à hora inicial.")
+    else:
+        trabalha = str(form_data.get('trabalha') or '').strip().lower() in ('1', 'true', 'on')
+        if trabalha:
+            ini_exp = _parse_hora_opcional(
+                form_data.get('inicio_expediente') or form_data.get('p1_entrada') or form_data.get('hora_inicio')
+            )
+            ini_int = _parse_hora_opcional(
+                form_data.get('inicio_intervalo') or form_data.get('p1_saida')
+            )
+            fim_int = _parse_hora_opcional(
+                form_data.get('fim_intervalo') or form_data.get('p2_entrada')
+            )
+            fim_exp = _parse_hora_opcional(
+                form_data.get('fim_expediente') or form_data.get('p2_saida') or form_data.get('hora_fim')
+            )
 
-        tem_p1 = bool(p1_in and p1_out)
-        tem_p2 = bool(p2_in and p2_out)
+            if not ini_exp or not fim_exp:
+                raise ValueError("Informe ao menos o horário de início e fim do expediente especial.")
+            if fim_exp <= ini_exp:
+                raise ValueError("O horário final do expediente deve ser posterior ao inicial.")
 
-        if not tem_p1 and not tem_p2:
-            raise ValueError("O registro foi marcado como 'Trabalha', mas nenhum horário válido foi fornecido.")
-
-        if tem_p1 and tem_p2:
-            ini_exp, ini_int, fim_int, fim_exp = p1_in, p1_out, p2_in, p2_out
-        elif tem_p1:
-            ini_exp, ini_int, fim_int, fim_exp = p1_in, None, None, p1_out
-        else:
-            ini_exp, ini_int, fim_int, fim_exp = p2_in, None, None, p2_out
-
-    # 4. Instanciação e Persistência da Exceção
-    tipo_str = form_data.get('tipo', 'recesso').lower()
+    tipo_str = (form_data.get('tipo') or 'recesso').strip().lower()
     tipo_enum = EseTipoExcecaoEnum.EXCECAO if tipo_str == 'excecao' else EseTipoExcecaoEnum.RECESSO
 
-    nova_excecao = EseExcecaoCalendario(
-        id=str(uuid.uuid4()),
-        empresa_id=str(empresa_id),
-        contrato_id=contrato_id,
-        origem=origem,
-        tipo=tipo_enum,
-        data_inicio=dt_inicio,
-        data_fim=dt_fim,
-        trabalha=trabalha,
-        inicio_expediente=ini_exp,
-        inicio_intervalo=ini_int,
-        fim_intervalo=fim_int,
-        fim_expediente=fim_exp,
-        motivo_titulo=form_data.get('motivo_titulo', '').strip(),
-        justificativa=form_data.get('justificativa', '').strip(),
-        ativo=True,
-        criado_em=datetime.utcnow(),
-        atualizado_em=datetime.utcnow(),
-        atualizado_por_id=usuario_logado_id
-    )
+    cadastro_cliente_id = None
+    if current_user.is_authenticated:
+        cad_mod = ModCadastroCliente.query.filter(
+            (getattr(ModCadastroCliente, 'usuario_id', None) == current_user.id)
+            if hasattr(ModCadastroCliente, 'usuario_id')
+            else (ModCadastroCliente.id_usuario == current_user.id)
+        ).first()
+        if cad_mod:
+            cadastro_cliente_id = str(cad_mod.id)
 
-    db.session.add(nova_excecao)
+    agora = datetime.now(timezone.utc)
+    ativo_inicial = True if aprovacao_automatica else False
+
+    registro = None
+    if excecao_id:
+        registro = EseExcecaoCalendario.query.filter_by(
+            id=excecao_id,
+            empresa_id=str(empresa_id)
+        ).first()
+
+    if registro is None:
+        registro = EseExcecaoCalendario(
+            id=str(uuid.uuid4()),
+            criado_em=agora,
+            ativo=ativo_inicial,
+        )
+        db.session.add(registro)
+    elif 'ativo' in form_data:
+        registro.ativo = str(form_data.get('ativo') or '').strip().lower() in ('1', 'true', 'on')
+
+    registro.empresa_id = str(empresa_id)
+    registro.contrato_id = contrato_id_str
+    registro.origem = origem
+    registro.tipo = tipo_enum
+    registro.data_inicio = dt_inicio
+    registro.data_fim = dt_fim
+    registro.considera_horario = considera_horario
+    registro.hora_inicio_excecao = hora_ini_exc
+    registro.hora_fim_excecao = hora_fim_exc
+    registro.trabalha = trabalha
+    registro.inicio_expediente = ini_exp
+    registro.inicio_intervalo = ini_int
+    registro.fim_intervalo = fim_int
+    registro.fim_expediente = fim_exp
+    registro.motivo_titulo = motivo_titulo
+    registro.justificativa = (form_data.get('justificativa') or '').strip() or None
+    registro.atualizado_em = agora
+    registro.atualizado_por_id = cadastro_cliente_id
+
     db.session.commit()
-
-    return nova_excecao
+    return registro
 
 
 # =====================================================================
@@ -454,6 +516,17 @@ def excecoes_empresa(empresa_id):
 
     if request.method == 'POST':
         try:
+            processar_gravacao_excecao(
+                empresa_id=empresa.id,
+                contrato_id=None,
+                form_data=request.form,
+                modelo_destino=EseExcecaoCalendario
+            )
+            flash('Exceção/Recesso da empresa registrado com sucesso!', 'success')
+            return redirect(url_for('empresa.excecoes_empresa', empresa_id=empresa.id))
+        except TypeError:
+            # Fallback caso processar_gravacao_excecao ainda não aceite modelo_destino
+            db.session.rollback()
             processar_gravacao_excecao(empresa_id=empresa.id, contrato_id=None, form_data=request.form)
             flash('Exceção/Recesso da empresa registrado com sucesso!', 'success')
             return redirect(url_for('empresa.excecoes_empresa', empresa_id=empresa.id))
@@ -477,138 +550,193 @@ def excecoes_empresa(empresa_id):
     )
 
 
+def _usuario_eh_admin_empresa(empresa: EseEmpresa, usuario) -> bool:
+    """Verifica se o usuário logado é proprietário ou gestor/admin ativo nesta empresa."""
+    if not usuario or not getattr(usuario, 'is_authenticated', False):
+        print("[ADMIN CHECK] False: usuario nao autenticado", flush=True)
+        return False
+
+    if getattr(usuario, 'is_admin', False) or getattr(usuario, 'is_superuser', False):
+        print("[ADMIN CHECK] True: flag is_admin/is_superuser", flush=True)
+        return True
+
+    user_id_str = str(usuario.id).strip().lower()
+
+    empreendedor_id = getattr(empresa, 'id_empreendedor', None)
+    if empreendedor_id is not None and str(empreendedor_id).strip().lower() == user_id_str:
+        print("[ADMIN CHECK] True: bateu empresa.id_empreendedor", flush=True)
+        return True
+
+    # Verifica cadastros do módulo que apontem para esse usuário (por id, usuario_id ou id_usuario)
+    ids_cad_usuario = set()
+    try:
+        filtros_cad = []
+        if hasattr(ModCadastroCliente, 'id'):
+            filtros_cad.append(ModCadastroCliente.id == str(usuario.id))
+        if hasattr(ModCadastroCliente, 'usuario_id'):
+            filtros_cad.append(ModCadastroCliente.usuario_id == usuario.id)
+            filtros_cad.append(ModCadastroCliente.usuario_id == str(usuario.id))
+        if hasattr(ModCadastroCliente, 'id_usuario'):
+            filtros_cad.append(ModCadastroCliente.id_usuario == usuario.id)
+            filtros_cad.append(ModCadastroCliente.id_usuario == str(usuario.id))
+
+        if filtros_cad:
+            from sqlalchemy import or_
+            cads = ModCadastroCliente.query.filter(or_(*filtros_cad)).all()
+            for c in cads:
+                if getattr(c, 'id', None):
+                    ids_cad_usuario.add(str(c.id).strip().lower())
+                for attr in ('usuario_id', 'id_usuario'):
+                    val = getattr(c, attr, None)
+                    if val is not None:
+                        ids_cad_usuario.add(str(val).strip().lower())
+    except Exception as exc:
+        print(f"[ADMIN CHECK] Aviso ao buscar ModCadastroCliente: {exc}", flush=True)
+
+    ids_cad_usuario.add(user_id_str)
+
+    contratos_usuario = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa.id,
+        ColaboradorContrato.status_profissional == 'ativo'
+    ).all()
+
+    papeis_gestao = {'admin', 'administrador', 'gerente', 'gestor', 'proprietario', 'dono', 'diretor'}
+
+    for ct in contratos_usuario:
+        candidatos_ct = [
+            getattr(ct, 'id_usuario', None),
+            getattr(ct, 'usuario_core_id', None),
+            getattr(ct, 'id_cadastro_cliente', None),
+        ]
+        ids_ct = {str(x).strip().lower() for x in candidatos_ct if x is not None}
+
+        if ids_ct & ids_cad_usuario:
+            papel = (getattr(ct, 'papel_nome', '') or '').strip().lower()
+            nivel_raw = getattr(ct, 'papel_nivel', 500)
+            try:
+                nivel_num = int(nivel_raw) if nivel_raw is not None else 500
+            except (ValueError, TypeError):
+                nivel_num = 500
+
+            print(
+                f"[ADMIN CHECK] Contrato match ct.id={ct.id} papel='{papel}' nivel={nivel_num} "
+                f"emp_empreendedor={empreendedor_id}",
+                flush=True
+            )
+
+            if papel in papeis_gestao or nivel_num <= 200:
+                print("[ADMIN CHECK] True: contrato com papel/nivel de gestao", flush=True)
+                return True
+
+    print(
+        f"[ADMIN CHECK] False: user={user_id_str} emp_empreendedor={empreendedor_id} "
+        f"contratos_ativos={len(contratos_usuario)}",
+        flush=True
+    )
+    return False
+
+
 @empresa_bp.route('/<int:empresa_id>/colaborador/<int:contrato_id>/excecoes', methods=['GET', 'POST'], endpoint='excecoes_colaborador')
 @login_required
 def excecoes_colaborador(empresa_id, contrato_id):
+    print(f"[ROTA EXCECOES] method={request.method} user_id={getattr(current_user, 'id', None)} emp={empresa_id} contrato={contrato_id}", flush=True)
+
     empresa = EseEmpresa.query.get_or_404(empresa_id)
-    contrato = ColaboradorContrato.query.get_or_404(contrato_id)
+    contrato = ColaboradorContrato.query.filter_by(id=contrato_id, id_local=empresa.id).first_or_404()
+
+    eh_admin = _usuario_eh_admin_empresa(empresa, current_user)
 
     if request.method == 'POST':
         try:
-            processar_gravacao_excecao(empresa_id=empresa.id, contrato_id=contrato.id, form_data=request.form)
-            flash(f'Exceção para {contrato.colaborador.nome} registrada!', 'success')
+            processar_gravacao_excecao(
+                empresa_id=empresa.id,
+                contrato_id=contrato.id,
+                form_data=request.form,
+                aprovacao_automatica=eh_admin
+            )
+            if eh_admin:
+                flash(f'Exceção para {contrato.nome} registrada e ativada!', 'success')
+            else:
+                flash(f'Solicitação de exceção para {contrato.nome} enviada para aprovação!', 'info')
+
             return redirect(url_for('empresa.excecoes_colaborador', empresa_id=empresa.id, contrato_id=contrato.id))
         except Exception as e:
             db.session.rollback()
             flash(f'Erro ao gravar: {str(e)}', 'danger')
 
     lista_excecoes = EseExcecaoCalendario.query.filter_by(
-        contrato_id=contrato.id,
+        empresa_id=str(empresa.id),
+        contrato_id=str(contrato.id),
         ativo=True
     ).order_by(EseExcecaoCalendario.data_inicio.desc()).all()
+
+    excecoes_pendentes = EseExcecaoCalendario.query.filter_by(
+        empresa_id=str(empresa.id),
+        contrato_id=str(contrato.id),
+        ativo=False
+    ).order_by(EseExcecaoCalendario.criado_em.desc()).all()
 
     return render_template(
         'empresa/excecoes_calendario.html',
         empresa=empresa,
         ese_empresa=empresa,
         contrato=contrato,
+        eh_admin=eh_admin,
         lista_excecoes=lista_excecoes,
+        excecoes_pendentes=excecoes_pendentes,
         datetime=datetime
     )
 
 
-@empresa_bp.route('/<int:empresa_id>/calendario/salvar-excecao', methods=['POST'], endpoint='salvar_excecao')
-def salvar_excecao(empresa_id):
-    """
-    Cadastra ou atualiza uma exceção de funcionamento para uma empresa específica.
-    """
-    excecao_id = request.form.get('excecao_id')
+@empresa_bp.route('/<int:empresa_id>/excecoes/<string:excecao_id>/aprovar', methods=['POST'], endpoint='aprovar_excecao')
+@login_required
+def aprovar_excecao(empresa_id, excecao_id):
+    empresa = EseEmpresa.query.get_or_404(empresa_id)
 
-    # 📥 Captura o período completo (Início e Fim)
-    data_inicio_str = request.form.get('data_inicio') or request.form.get('data')
-    data_fim_str = request.form.get('data_fim') or data_inicio_str
+    print(
+        f"[DEBUG EXCECAO] user_id={getattr(current_user, 'id', None)} "
+        f"| emp_id={empresa.id} | emp_local_id={getattr(empresa, 'local_id', None)} "
+        f"| emp_empreendedor={getattr(empresa, 'id_empreendedor', None)}"
+    )
 
-    motivo_titulo = request.form.get('motivo_titulo') or request.form.get('motivo') or 'Exceção / Recesso'
-    justificativa = request.form.get('justificativa')
+    if not _usuario_eh_admin_empresa(empresa, current_user):
+        flash('Apenas administradores podem aprovar solicitações de exceção.', 'danger')
+        return redirect(request.referrer or url_for('empresa.dashboard_empresa', empresa_id=empresa.id))
 
-    trabalha_raw = request.form.get('trabalha')
-    trabalha = trabalha_raw in ['1', 'true', 'True', 'on', True]
+    excecao = EseExcecaoCalendario.query.filter_by(
+        id=excecao_id,
+        empresa_id=str(empresa.id)
+    ).first_or_404()
 
-    hora_inicio_str = request.form.get('hora_inicio_excecao') or request.form.get(
-        'inicio_expediente') or request.form.get('hora_inicio')
-    hora_fim_str = request.form.get('hora_fim_excecao') or request.form.get('fim_expediente') or request.form.get(
-        'hora_fim')
-
-    try:
-        if not data_inicio_str:
-            raise ValueError("Data inicial obrigatória ausente.")
-
-        data_inicio_conv = datetime.strptime(data_inicio_str, '%Y-%m-%d').date()
-        data_fim_conv = datetime.strptime(data_fim_str, '%Y-%m-%d').date() if data_fim_str else data_inicio_conv
-
-        if data_fim_conv < data_inicio_conv:
-            data_fim_conv = data_inicio_conv
-
-        hora_inicio = datetime.strptime(hora_inicio_str.strip(), '%H:%M').time() if hora_inicio_str else None
-        hora_fim = datetime.strptime(hora_fim_str.strip(), '%H:%M').time() if hora_fim_str else None
-
-    except (ValueError, TypeError) as e:
-        print(f"⚠️ [SALVAR EXCEÇÃO] Erro de conversão: {e}")
-        flash('Data ou horários inválidos fornecidos para a exceção.', 'danger')
-        return redirect(url_for('empresa.gerenciar_calendario', empresa_id=empresa_id))
-
-    if excecao_id:
-        # 🔄 MODO EDIÇÃO (Atualiza o registro pontual)
-        excecao = EmpresaCalendarioExcecao.query.filter_by(id=excecao_id, empresa_id=empresa_id).first()
-        if excecao:
-            excecao.data_excecao = data_inicio_conv
-            excecao.trabalha_no_dia = trabalha
-            excecao.horario_abertura_excecao = hora_inicio
-            excecao.horario_fechamento_excecao = hora_fim
-            if hasattr(excecao, 'motivo_titulo'):
-                excecao.motivo_titulo = motivo_titulo
-            if hasattr(excecao, 'justificativa'):
-                excecao.justificativa = justificativa
-
-            flash('Exceção de funcionamento atualizada com sucesso!', 'success')
-        else:
-            flash('Erro: Exceção não encontrada para atualização.', 'danger')
-    else:
-        # 🆕 MODO CRIAÇÃO (Percorre e salva cada dia do intervalo no banco)
-        delta_dias = (data_fim_conv - data_inicio_conv).days
-        total_salvo = 0
-
-        for i in range(delta_dias + 1):
-            dia_corrente = data_inicio_conv + timedelta(days=i)
-
-            # Evita duplicatas exatas para o mesmo dia na mesma empresa
-            existente = EmpresaCalendarioExcecao.query.filter_by(
-                empresa_id=empresa_id,
-                data_excecao=dia_corrente
-            ).first()
-
-            if existente:
-                # Atualiza se já existir para o dia
-                existente.trabalha_no_dia = trabalha
-                existente.horario_abertura_excecao = hora_inicio
-                existente.horario_fechamento_excecao = hora_fim
-                if hasattr(existente, 'motivo_titulo'):
-                    existente.motivo_titulo = motivo_titulo
-                if hasattr(existente, 'justificativa'):
-                    existente.justificativa = justificativa
-            else:
-                # Cria novo registro para o dia
-                nova_exc = EmpresaCalendarioExcecao(
-                    empresa_id=empresa_id,
-                    data_excecao=dia_corrente,
-                    trabalha_no_dia=trabalha,
-                    horario_abertura_excecao=hora_inicio,
-                    horario_fechamento_excecao=hora_fim
-                )
-                if hasattr(nova_exc, 'motivo_titulo'):
-                    nova_exc.motivo_titulo = motivo_titulo
-                if hasattr(nova_exc, 'justificativa'):
-                    nova_exc.justificativa = justificativa
-
-                db.session.add(nova_exc)
-
-            total_salvo += 1
-
-        flash(f'Exceção de funcionamento salva com sucesso ({total_salvo} dia(s) processado(s))!', 'success')
-
-    # 💾 Confirmação real no banco de dados
+    excecao.ativo = True
+    excecao.atualizado_em = datetime.now(timezone.utc)
     db.session.commit()
-    return redirect(url_for('empresa.gerenciar_calendario', empresa_id=empresa_id))
+
+    flash('Solicitação aprovada e ativada na grade!', 'success')
+
+    if excecao.contrato_id:
+        return redirect(url_for('empresa.excecoes_colaborador', empresa_id=empresa.id, contrato_id=int(excecao.contrato_id)))
+    return redirect(request.referrer or url_for('empresa.dashboard_empresa', empresa_id=empresa.id))
+
+
+@empresa_bp.route('/<int:empresa_id>/excecoes/<string:excecao_id>/excluir', methods=['POST'], endpoint='excluir_excecao')
+@login_required
+def excluir_excecao(empresa_id, excecao_id):
+    empresa = EseEmpresa.query.get_or_404(empresa_id)
+    excecao = EseExcecaoCalendario.query.filter_by(
+        id=excecao_id,
+        empresa_id=str(empresa.id)
+    ).first_or_404()
+
+    contrato_id_redirect = excecao.contrato_id
+    db.session.delete(excecao)
+    db.session.commit()
+
+    flash('Registro de exceção removido com sucesso.', 'success')
+
+    if contrato_id_redirect:
+        return redirect(url_for('empresa.excecoes_colaborador', empresa_id=empresa.id, contrato_id=int(contrato_id_redirect)))
+    return redirect(request.referrer or url_for('empresa.dashboard_empresa', empresa_id=empresa.id))
 
 
 @empresa_bp.route('/<int:empresa_id>/calendario/salvar-recesso', methods=['POST'], endpoint='salvar_recesso')

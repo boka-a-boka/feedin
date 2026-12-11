@@ -176,7 +176,10 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
         trabalha_excecao = False
         if excecao_calendario_direta and excecao_calendario_direta.trabalha_no_dia:
             trabalha_excecao = True
-        elif excecao_empresa and getattr(excecao_empresa, 'trabalha', False):
+        elif excecao_empresa and (
+            getattr(excecao_empresa, 'trabalha', False)
+            or getattr(excecao_empresa, 'considera_horario', False)
+        ):
             trabalha_excecao = True
 
         if not trabalha_excecao:
@@ -250,8 +253,10 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
         if servicos:
             def _to_minutes(s):
                 d = getattr(s, 'duracao_minutos', None) or getattr(s, 'tempo_duracao', None)
-                if isinstance(d, int): return d
-                if hasattr(d, 'hour'): return d.hour * 60 + d.minute
+                if isinstance(d, int):
+                    return d
+                if hasattr(d, 'hour'):
+                    return d.hour * 60 + d.minute
                 return 30
 
             duracao_total_min = sum(_to_minutes(s) for s in servicos)
@@ -263,18 +268,15 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
     # 3. JANELA DE FUNCIONAMENTO DA EMPRESA (ESTRITAMENTE CONFIGURADA)
     # --------------------------------------------------------------------------
     janelas_empresa = []
-
-    # Verifica se há exceção direta para a data
-    excecao_empresa = EseExcecaoCalendario.query.filter(
-        EseExcecaoCalendario.empresa_id == empresa_id,
-        EseExcecaoCalendario.contrato_id.is_(None),
-        EseExcecaoCalendario.ativo == True,
-        EseExcecaoCalendario.data_inicio <= data_consulta_date,
-        or_(EseExcecaoCalendario.data_fim >= data_consulta_date, EseExcecaoCalendario.data_fim.is_(None))
-    ).first()
+    bloqueio_parcial_empresa = None
 
     if excecao_empresa:
-        if not excecao_empresa.trabalha:
+        if excecao_empresa.considera_horario and excecao_empresa.hora_inicio_excecao and excecao_empresa.hora_fim_excecao:
+            bloqueio_parcial_empresa = (
+                datetime.combine(data_consulta_date, excecao_empresa.hora_inicio_excecao),
+                datetime.combine(data_consulta_date, excecao_empresa.hora_fim_excecao),
+            )
+        elif not excecao_empresa.trabalha:
             return [], {}
         elif excecao_empresa.inicio_expediente and excecao_empresa.fim_expediente:
             janelas_empresa.append((
@@ -282,7 +284,7 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
                 datetime.combine(data_consulta_date, excecao_empresa.fim_expediente)
             ))
 
-    # Se não há exceção, busca estritamente o horário configurado para ESTE dia da semana
+    # Se não há janela especial definida, busca estritamente o horário configurado para ESTE dia da semana
     if not janelas_empresa:
         horario_dia_empresa = EseHorarioFuncionamento.query.filter_by(
             empresa_id=empresa_id,
@@ -368,7 +370,7 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
         if c_id not in mapa_ocupacoes:
             mapa_ocupacoes[c_id] = []
 
-        # 🎯 IGNOURA APENAS SE O ITEM OU PAI FOR CANCELADO (Agendados / Em andamento BLOQUEIAM o slot)
+        # 🎯 IGNORA APENAS SE O ITEM OU PAI FOR CANCELADO (Agendados / Em andamento BLOQUEIAM o slot)
         st_item = str(getattr(item, 'status_item', '')).lower().strip()
         if st_item in ['cancelado', 'cancelada']:
             continue
@@ -418,10 +420,13 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
             if b_ini and b_fim:
                 bloqueios.append((b_ini, b_fim))
 
-        if excecao_colab and excecao_colab.considera_horario and excecao_colab.hora_inicio_excecao:
+        if excecao_colab and excecao_colab.considera_horario and excecao_colab.hora_inicio_excecao and excecao_colab.hora_fim_excecao:
             b_ex_ini = datetime.combine(data_consulta_date, excecao_colab.hora_inicio_excecao)
             b_ex_fim = datetime.combine(data_consulta_date, excecao_colab.hora_fim_excecao)
             bloqueios.append((b_ex_ini, b_ex_fim))
+
+        if bloqueio_parcial_empresa:
+            bloqueios.append(bloqueio_parcial_empresa)
 
         atual = inicio_colab
         while atual + duracao_delta <= fim_colab:
@@ -433,7 +438,14 @@ def obter_colaboradores_e_horarios_disponiveis(empresa_id, data_consulta, servic
             slot_fim = atual + duracao_delta
             colisao = False
 
-            if intervalo_inicio and intervalo_fim:
+            dentro_janela_empresa = any(
+                slot_inicio >= j_ini and slot_fim <= j_fim
+                for j_ini, j_fim in janelas_empresa
+            )
+            if not dentro_janela_empresa:
+                colisao = True
+
+            if not colisao and intervalo_inicio and intervalo_fim:
                 if slot_inicio < intervalo_fim and slot_fim > intervalo_inicio:
                     colisao = True
 

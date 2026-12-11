@@ -36,6 +36,89 @@
         </button>
     </div>
 
+<!-- SEÇÃO DE SOLICITAÇÕES PENDENTES DE APROVAÇÃO -->
+    {% if excecoes_pendentes is defined and excecoes_pendentes %}
+        <div class="mb-4">
+            <h5 class="fw-bold text-warning-emphasis mb-3">
+                <i class="bi bi-hourglass-split me-1"></i> Solicitações Aguardando Aprovação ({{ excecoes_pendentes|length }})
+            </h5>
+            <div class="row g-3">
+                {% for item in excecoes_pendentes %}
+                    <div class="col-12 col-md-6 col-lg-4">
+                        <div class="card h-100 shadow-sm border-2 border-warning bg-warning-subtle bg-opacity-10">
+                            <div class="card-body d-flex flex-column justify-content-between">
+                                <div>
+                                    <div class="d-flex justify-content-between align-items-start mb-2">
+                                        <span class="badge bg-warning text-dark">Pendente de Aprovação</span>
+
+                                        <div class="d-flex align-items-center gap-1">
+                                            {% if eh_admin is defined and eh_admin %}
+                                                <form action="{{ url_for('empresa.aprovar_excecao', empresa_id=empresa_obj.id, excecao_id=item.id) }}" method="POST" class="d-inline">
+                                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                    <button type="submit" class="btn btn-sm btn-success rounded-pill px-2 py-0.5" title="Aprovar e ativar">
+                                                        <i class="bi bi-check-lg me-1"></i>Aprovar
+                                                    </button>
+                                                </form>
+                                            {% endif %}
+
+                                            <form action="{{ url_for('empresa.excluir_excecao', empresa_id=empresa_obj.id, excecao_id=item.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Deseja remover/recusar esta solicitação?');">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger border-0 p-1" title="Recusar / Remover">
+                                                    <i class="bi bi-trash fs-6"></i>
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </div>
+
+                                    <h5 class="fw-bold mb-2 text-dark">{{ item.motivo_titulo }}</h5>
+
+                                    <div class="small text-muted mb-2">
+                                        <i class="bi bi-calendar-event me-1 text-warning-emphasis"></i>
+                                        {% if item.data_inicio == item.data_fim %}
+                                            <strong>{{ item.data_inicio.strftime('%d/%m/%Y') }}</strong>
+                                        {% else %}
+                                            <strong>{{ item.data_inicio.strftime('%d/%m/%Y') }}</strong> até <strong>{{ item.data_fim.strftime('%d/%m/%Y') }}</strong>
+                                        {% endif %}
+                                    </div>
+
+                                    <div class="p-2 rounded bg-white border mb-2 small">
+                                        {% if item.considera_horario %}
+                                            <div class="text-warning-emphasis fw-semibold">
+                                                <i class="bi bi-clock-history me-1"></i> Ausência Parcial (Bloqueio)
+                                            </div>
+                                            <div class="text-muted">
+                                                Das {{ item.hora_inicio_excecao.strftime('%H:%M') if item.hora_inicio_excecao else '--:--' }}
+                                                às {{ item.hora_fim_excecao.strftime('%H:%M') if item.hora_fim_excecao else '--:--' }}
+                                            </div>
+                                        {% elif item.trabalha %}
+                                            <div class="text-success fw-semibold">
+                                                <i class="bi bi-clock me-1"></i> Expediente Especial
+                                            </div>
+                                            <div class="text-muted">
+                                                {{ item.inicio_expediente.strftime('%H:%M') if item.inicio_expediente else '--:--' }} -
+                                                {{ item.fim_expediente.strftime('%H:%M') if item.fim_expediente else '--:--' }}
+                                            </div>
+                                        {% else %}
+                                            <div class="text-secondary fw-semibold">
+                                                <i class="bi bi-dash-circle me-1"></i> Dia Todo Sem Expediente
+                                            </div>
+                                        {% endif %}
+                                    </div>
+
+                                    {% if item.justificativa %}
+                                        <p class="card-text small text-muted fst-italic mb-0">
+                                            "{{ item.justificativa }}"
+                                        </p>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+    {% endif %}
+
     <!-- SEÇÃO DE CARDS (Listagem Unificada com EseExcecaoCalendario) -->
     <div class="row g-3">
         {% for item in lista_excecoes %}
@@ -58,10 +141,18 @@
 
                                 <div class="d-flex align-items-center gap-1">
                                     <!-- Ação de Exclusão -->
-                                    <form action="{{ url_for('empresa.excluir_excecao', empresa_id=empresa_obj.id, excecao_id=item.id) }}" method="POST" class="d-inline" onsubmit="return confirm('Deseja realmente remover esta exceção?');">
-                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger border-0 p-1" title="Remover registro">
-                                            <i class="bi bi-trash fs-6"></i>
+                                    <form action="{{ url_for('empresa.excluir_excecao', empresa_id=empresa_obj.id, excecao_id=item.id) }}"
+                                          method="POST"
+                                          class="d-inline"
+                                          onsubmit="return confirm('Deseja realmente remover este bloqueio/exceção do calendário?');">
+                                        {% if csrf_token is defined %}
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        {% endif %}
+                                        <button type="submit"
+                                                class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1"
+                                                title="Excluir bloqueio/exceção">
+                                            <i class="bi bi-trash"></i>
+                                            <span class="d-none d-sm-inline">Excluir</span>
                                         </button>
                                     </form>
                                 </div>
@@ -139,7 +230,10 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
 
-            <form id="formExcecaoCalendario" method="POST" action="{{ url_for('empresa.salvar_excecao', empresa_id=empresa_obj.id) }}" onsubmit="document.getElementById('data_fim').readOnly = false;">
+            <form id="formExcecaoCalendario"
+                  method="POST"
+                  action="{{ url_for('empresa.excecoes_colaborador', empresa_id=empresa_obj.id, contrato_id=contrato.id) if contrato else url_for('empresa.excecoes_empresa', empresa_id=empresa_obj.id) }}"
+                  onsubmit="document.getElementById('data_fim').readOnly = false;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" id="excecao_id" name="excecao_id">
                 <input type="hidden" id="contrato_id" name="contrato_id" value="{{ contrato.id if contrato else '' }}">

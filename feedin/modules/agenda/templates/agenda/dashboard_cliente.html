@@ -680,6 +680,33 @@
 
                     {# 1. INÍCIO DO LAÇO DOS AGENDAMENTOS #}
                     {% for item in agendamentos %}
+
+                        {% if item.id and item.status != 'cancelado' %}
+                            {% set primeiro_srv = itens_lista[0] if itens_lista else None %}
+                            {% set prof_primeiro = primeiro_srv.profissional if (primeiro_srv and primeiro_srv.profissional) else (item.profissional if item.profissional is defined else None) %}
+                            {% set nome_prof_reag = (primeiro_srv.nome_prof_exibicao if (primeiro_srv and primeiro_srv.nome_prof_exibicao is defined and primeiro_srv.nome_prof_exibicao) else (prof_primeiro.nome if prof_primeiro else 'Profissional')) %}
+                            {% set nomes_servicos_reag = (itens_lista | map(attribute='nome_servico') | select | list | join(' + ')) if itens_lista else 'Atendimento' %}
+                            {% set taxonomia_reag = (primeiro_srv.servico.taxonomia_id if (primeiro_srv and primeiro_srv.servico is defined and primeiro_srv.servico and primeiro_srv.servico.taxonomia_id is defined) else (primeiro_srv.taxonomia_id if (primeiro_srv and primeiro_srv.taxonomia_id is defined) else '')) %}
+                            {% set valor_card = item.valor_total if (item.valor_total is defined and item.valor_total is not none) else (item.preco_cobrado or 0.0) %}
+                            {% set eh_ausencia_reag = '1' if (item.status == 'aguardando_confirmacao_cliente' or esta_atrasado) else '0' %}
+
+                            <a href="{{ url_for('agenda.agendar', slug_empresa=slug_empresa_destinataria, reagendar_id=item.id) }}"
+                               class="btn btn-sm btn-outline-primary rounded-pill px-2.5 py-1"
+                               style="font-size: 0.73rem;"
+                               data-reagendar-agendamento-id="{{ item.id }}"
+                               data-empresa-id="{{ item.empresa_id }}"
+                               data-taxonomia-id="{{ taxonomia_reag }}"
+                               data-profissional-id="{{ item.profissional_id or (prof_primeiro.id if prof_primeiro else '') }}"
+                               data-profissional-nome="{{ nome_prof_reag }}"
+                               data-servico-nome="{{ nomes_servicos_reag }}"
+                               data-horario-atual-fmt="{{ item.data_hora_inicio.strftime('%d/%m/%Y às %H:%M') if item.data_hora_inicio else '--/--/----' }}"
+                               data-valor-total-fmt="R$ {{ '%.2f'|format(valor_card) }}"
+                               data-status-agendamento="{{ item.status or '' }}"
+                               data-motivo-ausencia="{{ eh_ausencia_reag }}">
+                                <i class="bi bi-arrow-clockwise me-1"></i> Reagendar
+                            </a>
+                        {% endif %}
+
                         {% set esta_atrasado = item.atrasado if item.atrasado is defined else False %}
                         {% set slug_empresa_destinataria = item.empresa.slug if (item.empresa is defined and item.empresa and item.empresa.slug) else 'geral' %}
                         {% set itens_lista = item.itens if (item.itens is defined and item.itens) else [] %}
@@ -839,6 +866,33 @@
                          data-bs-parent="#accordionPendencias">
                         <div class="accordion-body bg-light-subtle d-flex flex-column gap-2 p-2">
                             {% for item in agendamentos_ausente_pendentes %}
+
+                                {% if item.id %}
+                                    {% set prof_pend = primeiro_item.profissional if (primeiro_item and primeiro_item.profissional) else (item.profissional if item.profissional is defined else None) %}
+                                    {% set nome_prof_pend = prof_pend.nome if prof_pend else (item.empresa.nome if (item.empresa is defined and item.empresa) else 'Profissional') %}
+                                    {% set nome_srv_pend = servico_principal.nome if (servico_principal and servico_principal.nome) else (primeiro_item.nome_servico if (primeiro_item and primeiro_item.nome_servico is defined) else 'Atendimento') %}
+                                    {% set taxonomia_pend = servico_principal.taxonomia_id if (servico_principal and servico_principal.taxonomia_id is defined) else '' %}
+                                    {% set valor_pend = item.valor_total if (item.valor_total is defined and item.valor_total is not none) else item.preco_cobrado %}
+
+                                    <div class="d-flex justify-content-end align-items-center">
+                                        <a href="{{ url_for('agenda.agendar', slug_empresa=slug_empresa_destinataria, reagendar_id=item.id) }}"
+                                           class="btn btn-sm btn-outline-primary rounded-pill px-3 py-1"
+                                           style="font-size: 0.75rem;"
+                                           data-reagendar-agendamento-id="{{ item.id }}"
+                                           data-empresa-id="{{ item.empresa_id }}"
+                                           data-taxonomia-id="{{ taxonomia_pend }}"
+                                           data-profissional-id="{{ item.profissional_id or (prof_pend.id if prof_pend else '') }}"
+                                           data-profissional-nome="{{ nome_prof_pend }}"
+                                           data-servico-nome="{{ nome_srv_pend }}"
+                                           data-horario-atual-fmt="{{ item.data_hora_inicio.strftime('%d/%m/%Y às %H:%M') if item.data_hora_inicio else '--/--/----' }}"
+                                           data-valor-total-fmt="{% if valor_pend %}R$ {{ '%.2f'|format(valor_pend) }}{% endif %}"
+                                           data-status-agendamento="{{ item.status or 'ausente_pendente' }}"
+                                           data-motivo-ausencia="1">
+                                            <i class="bi bi-arrow-clockwise me-1"></i> Reagendar
+                                        </a>
+                                    </div>
+                                {% endif %}
+
                                 {% set primeiro_item = item.itens[0] if item.itens else None %}
                                 {% set servico_principal = primeiro_item.servico if primeiro_item else None %}
                                 {% set slug_empresa_destinataria = item.empresa.slug if item.empresa is defined and item.empresa and item.empresa.slug else 'geral' %}
@@ -1912,5 +1966,294 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+
+(() => {
+const formReag = document.getElementById('form-reagendamento');
+    const URL_SLOTS_REAGENDAMENTO = formReag?.dataset.urlSlots || '';
+    const URL_CONFIRMAR_REAGENDAMENTO = formReag?.dataset.urlConfirmar || '/agenda/reagendar/confirmar';
+    const URL_PROFISSIONAIS_REAGENDAMENTO = formReag?.dataset.urlProfissionais || '';
+
+function getCsrfToken() {
+    const inputHidden = document.querySelector('#form-reagendamento input[name="csrf_token"]');
+    if (inputHidden && inputHidden.value) return inputHidden.value;
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
+}
+
+    function mostrarErroReagendamento(msg) {
+        const el = document.getElementById('erro-reagendamento');
+        if (!el) return;
+        if (!msg) {
+            el.textContent = '';
+            el.classList.add('d-none');
+            return;
+        }
+        el.textContent = msg;
+        el.classList.remove('d-none');
+    }
+
+    async function carregarProfissionaisReagendamento(empresaId, taxonomiaId, profissionalAtualId) {
+        const select = document.getElementById('reagendamento_profissional_id');
+        if (!select) return;
+
+        select.innerHTML = '<option value="">Carregando profissionais...</option>';
+
+        if (!URL_PROFISSIONAIS_REAGENDAMENTO) {
+            // Fallback caso o backend não tenha endpoint dedicado de profissionais
+            if (profissionalAtualId) {
+                select.innerHTML = `<option value="${profissionalAtualId}" selected>Profissional Atual</option>`;
+            } else {
+                select.innerHTML = '<option value="">Qualquer profissional disponível</option>';
+            }
+            return;
+        }
+
+        try {
+            const params = new URLSearchParams({
+                empresa_id: empresaId || '',
+                taxonomia_id: taxonomiaId || ''
+            });
+            const resp = await fetch(`${URL_PROFISSIONAIS_REAGENDAMENTO}?${params.toString()}`);
+            const data = await resp.json();
+            const lista = Array.isArray(data.profissionais) ? data.profissionais : [];
+
+            if (!lista.length) {
+                select.innerHTML = '<option value="">Nenhum profissional habilitado encontrado</option>';
+                return;
+            }
+
+            select.innerHTML = lista.map(p => {
+                const selected = String(p.id) === String(profissionalAtualId) ? 'selected' : '';
+                return `<option value="${p.id}" ${selected}>${p.nome}</option>`;
+            }).join('');
+        } catch (err) {
+            console.error('Erro ao carregar profissionais:', err);
+            select.innerHTML = '<option value="">Erro ao carregar profissionais</option>';
+        }
+    }
+
+    window.recarregarHorariosReagendamento = async function () {
+        const grid = document.getElementById('grid-horarios-reagendamento');
+        const inputHorario = document.getElementById('reagendar-horario-selecionado');
+        const inputData = document.getElementById('data_agendamento');
+        const selectProf = document.getElementById('reagendamento_profissional_id');
+        const form = document.getElementById('form-reagendamento');
+
+        if (!grid || !inputHorario || !inputData) return;
+
+        inputHorario.value = '';
+        mostrarErroReagendamento('');
+
+        const dataVal = inputData.value;
+        const profId = selectProf ? selectProf.value : '';
+        const empresaId = form?.dataset.empresaId || '';
+        const taxonomiaId = form?.dataset.taxonomiaId || '';
+        const duracaoMin = form?.dataset.duracaoMin || '';
+
+        if (!dataVal) {
+            grid.innerHTML = '<p class="text-muted small m-0 text-center w-100 py-2" style="font-size: 0.75rem;">Selecione uma data para consultar os horários.</p>';
+            return;
+        }
+
+        if (!URL_SLOTS_REAGENDAMENTO) {
+            grid.innerHTML = '<p class="text-warning small m-0 text-center w-100 py-2">Endpoint de consulta de horários não configurado.</p>';
+            return;
+        }
+
+        grid.innerHTML = '<p class="text-muted small m-0 text-center w-100 py-2" style="font-size: 0.75rem;">Buscando horários disponíveis...</p>';
+
+        try {
+            const params = new URLSearchParams({
+                empresa_id: empresaId,
+                contrato_id: profId,
+                data: dataVal,
+                taxonomia_id: taxonomiaId,
+                duracao_minutos: duracaoMin
+            });
+            const resp = await fetch(`${URL_SLOTS_REAGENDAMENTO}?${params.toString()}`);
+            const data = await resp.json();
+            const slots = Array.isArray(data.slots) ? data.slots : [];
+
+            if (!slots.length) {
+                grid.innerHTML = '<p class="text-muted small m-0 text-center w-100 py-2" style="font-size: 0.75rem;">Sem horários livres para esta data e profissional.</p>';
+                return;
+            }
+
+            grid.innerHTML = '';
+            slots.forEach(horaStr => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm btn-outline-primary rounded-pill px-3 py-1 fw-semibold slot-reagendamento-btn';
+                btn.textContent = horaStr;
+                btn.dataset.horario = horaStr;
+                btn.addEventListener('click', () => {
+                    grid.querySelectorAll('.slot-reagendamento-btn').forEach(b => {
+                        b.classList.remove('btn-primary', 'text-white');
+                        b.classList.add('btn-outline-primary');
+                    });
+                    btn.classList.remove('btn-outline-primary');
+                    btn.classList.add('btn-primary', 'text-white');
+                    inputHorario.value = horaStr;
+                });
+                grid.appendChild(btn);
+            });
+        } catch (err) {
+            console.error('Erro ao buscar horários:', err);
+            grid.innerHTML = '<p class="text-danger small m-0 text-center w-100 py-2" style="font-size: 0.75rem;">Falha ao carregar horários disponíveis.</p>';
+        }
+    };
+
+    window.abrirModalReagendamentoComDados = async function (dados) {
+        const modalEl = document.getElementById('modalReagendamentoDinamico');
+        const form = document.getElementById('form-reagendamento');
+        if (!modalEl || !form) return;
+
+        mostrarErroReagendamento('');
+        document.getElementById('reagendamento_id').value = dados.agendamentoId || '';
+        document.getElementById('reagendamento_data_iso_atual').value = dados.dataIsoAtual || '';
+        document.getElementById('reagendar-horario-selecionado').value = '';
+        document.getElementById('reagendar-justificativa').value = '';
+
+        document.getElementById('modal_servico_nome').textContent = dados.servicoNome || 'Atendimento';
+        document.getElementById('modal_profissional_nome').textContent = dados.profissionalNome || 'Estabelecimento';
+        document.getElementById('modal_horario_atual').textContent = dados.horarioAtualFmt || '--/--/----';
+        document.getElementById('modal_valor_total').textContent = dados.valorTotalFmt || '';
+
+        form.dataset.empresaId = dados.empresaId || '';
+        form.dataset.taxonomiaId = dados.taxonomiaId || '';
+        form.dataset.duracaoMin = dados.duracaoMin || '';
+
+        // Isenção de multa/justificativa quando originado por ausência do profissional
+        const isAusencia = Boolean(dados.motivoAusencia) || dados.statusAgendamento === 'aguardando_confirmacao_cliente';
+        const alertaAusencia = document.getElementById('alerta-ausencia-profissional');
+        const containerJustificativa = document.getElementById('container-justificativa');
+        const inputIsento = document.getElementById('reagendamento_isento_multa');
+
+        if (inputIsento) inputIsento.value = isAusencia ? '1' : '0';
+        if (alertaAusencia) alertaAusencia.classList.toggle('d-none', !isAusencia);
+
+        if (containerJustificativa) {
+            const prazoExpirado = Boolean(dados.prazoExpirado) && !isAusencia;
+            containerJustificativa.classList.toggle('d-none', !prazoExpirado);
+        }
+
+        const inputData = document.getElementById('data_agendamento');
+        if (inputData) {
+            inputData.value = dados.novaDataSugerida || '';
+        }
+
+        await carregarProfissionaisReagendamento(dados.empresaId, dados.taxonomiaId, dados.profissionalId);
+
+        if (inputData && inputData.value) {
+            await window.recarregarHorariosReagendamento();
+        } else {
+            document.getElementById('grid-horarios-reagendamento').innerHTML =
+                '<p class="text-muted small m-0 text-center w-100 py-2" style="font-size: 0.75rem;">Selecione uma data para consultar os horários.</p>';
+        }
+
+        if (window.bootstrap && bootstrap.Modal) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    };
+
+    window.confirmarReagendamentoDinamico = async function (event) {
+        event.preventDefault();
+        mostrarErroReagendamento('');
+
+        const agendamentoId = document.getElementById('reagendamento_id')?.value;
+        const dataAgendamento = document.getElementById('data_agendamento')?.value;
+        const horario = document.getElementById('reagendar-horario-selecionado')?.value;
+        const profissionalId = document.getElementById('reagendamento_profissional_id')?.value;
+        const isentoMulta = document.getElementById('reagendamento_isento_multa')?.value === '1';
+        const containerJustificativa = document.getElementById('container-justificativa');
+        const justificativa = document.getElementById('reagendar-justificativa')?.value?.trim() || '';
+        const btnSubmit = document.getElementById('btn-confirmar-reagendamento');
+
+        if (!agendamentoId || !dataAgendamento || !horario) {
+            mostrarErroReagendamento('Selecione a nova data e um horário disponível antes de confirmar.');
+            return;
+        }
+
+        const precisaJustificativa = containerJustificativa && !containerJustificativa.classList.contains('d-none');
+        if (precisaJustificativa && !justificativa) {
+            mostrarErroReagendamento('Informe o motivo do imprevisto para solicitar a recuperação do agendamento.');
+            return;
+        }
+
+        const textoOriginalBtn = btnSubmit ? btnSubmit.textContent : 'Confirmar Reagendamento';
+        if (btnSubmit) {
+            btnSubmit.disabled = true;
+            btnSubmit.textContent = 'Confirmando...';
+        }
+
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            const csrf = getCsrfToken();
+            if (csrf) headers['X-CSRFToken'] = csrf;
+
+            const resp = await fetch(URL_CONFIRMAR_REAGENDAMENTO, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    agendamento_id: agendamentoId,
+                    data_agendamento: dataAgendamento,
+                    horario: horario,
+                    profissional_id: profissionalId || null,
+                    isento_multa_ausencia: isentoMulta,
+                    justificativa: justificativa || null
+                })
+            });
+
+            const data = await resp.json();
+            if (!resp.ok || data.sucesso === false || data.ok === false) {
+                mostrarErroReagendamento(data.mensagem || data.erro || 'Não foi possível concluir o reagendamento.');
+                return;
+            }
+
+            window.location.reload();
+        } catch (err) {
+            console.error('Erro ao confirmar reagendamento:', err);
+            mostrarErroReagendamento('Erro de comunicação ao confirmar o reagendamento. Tente novamente.');
+        } finally {
+            if (btnSubmit) {
+                btnSubmit.disabled = false;
+                btnSubmit.textContent = textoOriginalBtn;
+            }
+        }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        // Delegação de clique para botões que abrem o modal com data-* attributes
+        document.addEventListener('click', (e) => {
+            const trigger = e.target.closest('[data-reagendar-agendamento-id]');
+            if (!trigger) return;
+            e.preventDefault();
+            window.abrirModalReagendamentoComDados({
+                agendamentoId: trigger.dataset.reagendarAgendamentoId,
+                empresaId: trigger.dataset.empresaId,
+                taxonomiaId: trigger.dataset.taxonomiaId,
+                duracaoMin: trigger.dataset.duracaoMin,
+                profissionalId: trigger.dataset.profissionalId,
+                profissionalNome: trigger.dataset.profissionalNome,
+                servicoNome: trigger.dataset.servicoNome,
+                horarioAtualFmt: trigger.dataset.horarioAtualFmt,
+                valorTotalFmt: trigger.dataset.valorTotalFmt,
+                statusAgendamento: trigger.dataset.statusAgendamento,
+                motivoAusencia: trigger.dataset.motivoAusencia === '1',
+                prazoExpirado: trigger.dataset.prazoExpirado === '1'
+            });
+        });
+
+        // Abertura automática quando redirecionado de /agendamento/<id>/reagendar?abrir_reagendamento=<id>
+        const params = new URLSearchParams(window.location.search);
+        const idAbrir = params.get('abrir_reagendamento');
+        if (idAbrir) {
+            const triggerCorrespondente = document.querySelector(`[data-reagendar-agendamento-id="${idAbrir}"]`);
+            if (triggerCorrespondente) {
+                triggerCorrespondente.click();
+            }
+        }
+    });
+})();
 </script>
 {% endblock %}

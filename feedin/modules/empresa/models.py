@@ -10,7 +10,8 @@ from feedin import database as db
 from datetime import datetime, timezone, date
 from zoneinfo import ZoneInfo
 from feedin.utils import resolver_url_midia
-from feedin.modules.agenda.models import AghAgendamentoItem
+from sqlalchemy import String
+
 
 # Fuso horário padrão do sistema
 TZ_BRASIL = ZoneInfo('America/Sao_Paulo')
@@ -670,9 +671,10 @@ class ColaboradorContrato(db.Model):
     cadastro_modulo = db.relationship('ModCadastroCliente', backref='contratos_trabalho')
     cargo = db.relationship('Cargo')
     empresa = db.relationship('EseEmpresa', backref='contratos_colaboradores', lazy=True)
+    # Relacionamento alinhado com a PK única do contrato na empresa (String(36) em EseExcecaoCalendario.contrato_id)
     excecoes_jornada = db.relationship(
         'EseExcecaoCalendario',
-        primaryjoin="and_(foreign(EseExcecaoCalendario.contrato_id) == ColaboradorContrato.id_cadastro_cliente, EseExcecaoCalendario.ativo == True)",
+        primaryjoin="and_(foreign(EseExcecaoCalendario.contrato_id) == cast(ColaboradorContrato.id, String), EseExcecaoCalendario.ativo == True)",
         viewonly=True
     )
 
@@ -720,12 +722,12 @@ class ColaboradorContrato(db.Model):
 
     @property
     def excecoes_ativas(self):
-        """Retorna as exceções de calendário ativas vinculadas ao id_cadastro_cliente."""
-        if not self.id_cadastro_cliente:
+        """Retorna as exceções de calendário ativas vinculadas à PK única deste contrato."""
+        if not self.id:
             return []
 
         return EseExcecaoCalendario.query.filter(
-            EseExcecaoCalendario.contrato_id == self.id_cadastro_cliente,
+            EseExcecaoCalendario.contrato_id == str(self.id),
             EseExcecaoCalendario.ativo == True
         ).all()
 

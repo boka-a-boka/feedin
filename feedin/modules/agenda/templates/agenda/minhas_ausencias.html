@@ -1,0 +1,282 @@
+{% extends "agenda/base_agenda.html" %}
+
+{% block title %}Minhas Ausências e Bloqueios | {{ empresa.nome_fantasia or empresa.razao_social }}{% endblock %}
+
+{% block content %}
+<div class="container py-3 py-md-4" style="max-width: 920px;">
+
+    <!-- CABEÇALHO -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 pb-3 border-bottom">
+        <div class="d-flex align-items-center gap-2">
+            <a href="{{ url_for('agenda.dashboard_empresa', empresa_id=empresa.id) }}"
+               class="btn btn-outline-secondary btn-sm rounded-circle d-flex align-items-center justify-content-center"
+               style="width: 36px; height: 36px;" title="Voltar ao Balcão">
+                <i class="bi bi-arrow-left"></i>
+            </a>
+            <div>
+                <h1 class="h5 fw-bold mb-0 text-dark">Minhas Ausências &amp; Bloqueios</h1>
+                <small class="text-muted">{{ empresa.nome_fantasia or empresa.razao_social }} • {{ contrato.nome }}</small>
+            </div>
+        </div>
+
+        <button type="button" class="btn btn-primary rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalSolicitarAusencia">
+            <i class="bi bi-plus-lg me-1"></i> Nova Solicitação
+        </button>
+    </div>
+
+    <!-- BLOCO 1: AGUARDANDO APROVAÇÃO (PENDENTES) -->
+    <div class="mb-4">
+        <div class="d-flex align-items-center justify-content-between mb-2">
+            <h2 class="h6 fw-bold text-uppercase text-warning-emphasis mb-0" style="letter-spacing: 0.4px;">
+                <i class="bi bi-hourglass-split me-1"></i> Aguardando Aprovação ({{ pendentes|length }})
+            </h2>
+        </div>
+
+        {% if pendentes %}
+            <div class="row g-3">
+                {% for item in pendentes %}
+                    <div class="col-12 col-md-6">
+                        <div class="card border-warning border-2 shadow-sm h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                    <span class="badge bg-warning text-dark">
+                                        <i class="bi bi-clock me-1"></i>Pendente
+                                    </span>
+
+                                    <form action="{{ url_for('agenda.cancelar_minha_ausencia', empresa_id=empresa.id, excecao_id=item.id) }}"
+                                          method="POST"
+                                          onsubmit="return confirm('Cancelar esta solicitação pendente?');">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2 rounded-pill">
+                                            Cancelar
+                                        </button>
+                                    </form>
+                                </div>
+
+                                <h6 class="fw-bold text-dark mb-1">{{ item.motivo_titulo }}</h6>
+
+                                <div class="small text-dark mb-2">
+                                    <i class="bi bi-calendar-event me-1 text-warning-emphasis"></i>
+                                    {% if item.data_inicio == item.data_fim %}
+                                        {{ item.data_inicio.strftime('%d/%m/%Y') }}
+                                    {% else %}
+                                        {{ item.data_inicio.strftime('%d/%m/%Y') }} a {{ item.data_fim.strftime('%d/%m/%Y') }}
+                                    {% endif %}
+
+                                    {% if item.considera_horario %}
+                                        <span class="badge bg-light text-dark border ms-1">
+                                            {{ item.hora_inicio_excecao.strftime('%H:%M') }} – {{ item.hora_fim_excecao.strftime('%H:%M') }}
+                                        </span>
+                                    {% else %}
+                                        <span class="badge bg-light text-dark border ms-1">Dia inteiro</span>
+                                    {% endif %}
+                                </div>
+
+                                {% if item.justificativa %}
+                                    <p class="small text-muted fst-italic mb-0">"{{ item.justificativa }}"</p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="p-3 rounded-3 bg-light border text-muted small">
+                Nenhuma solicitação pendente no momento.
+            </div>
+        {% endif %}
+    </div>
+
+    <!-- BLOCO 2: APROVADAS (ABAS: PRÓXIMAS / VIGENTES vs. HISTÓRICO PASSADO) -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom pt-3 px-3">
+            <ul class="nav nav-tabs card-header-tabs" id="tabsAusencias" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active fw-semibold" id="tab-vigentes" data-bs-toggle="tab" data-bs-target="#pane-vigentes" type="button" role="tab">
+                        <i class="bi bi-check-circle-fill text-success me-1"></i>
+                        Aprovadas &amp; Vigentes ({{ aprovadas_futuras|length }})
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link fw-semibold text-muted" id="tab-historico" data-bs-toggle="tab" data-bs-target="#pane-historico" type="button" role="tab">
+                        <i class="bi bi-clock-history me-1"></i>
+                        Histórico Passado ({{ historico_passado|length }})
+                    </button>
+                </li>
+            </ul>
+        </div>
+
+        <div class="card-body p-3">
+            <div class="tab-content">
+                <!-- ABA 1: APROVADAS / VIGENTES -->
+                <div class="tab-pane fade show active" id="pane-vigentes" role="tabpanel">
+                    {% if aprovadas_futuras %}
+                        <div class="list-group list-group-flush">
+                            {% for item in aprovadas_futuras %}
+                                <div class="list-group-item px-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div>
+                                        <div class="d-flex align-items-center gap-2 mb-1">
+                                            <span class="badge bg-success-subtle text-success border border-success-subtle">Aprovado</span>
+                                            <strong class="text-dark">{{ item.motivo_titulo }}</strong>
+                                        </div>
+                                        <div class="small text-muted">
+                                            <i class="bi bi-calendar3 me-1"></i>
+                                            {% if item.data_inicio == item.data_fim %}
+                                                {{ item.data_inicio.strftime('%d/%m/%Y') }}
+                                            {% else %}
+                                                {{ item.data_inicio.strftime('%d/%m/%Y') }} até {{ item.data_fim.strftime('%d/%m/%Y') }}
+                                            {% endif %}
+                                            •
+                                            {% if item.considera_horario %}
+                                                Parcial ({{ item.hora_inicio_excecao.strftime('%H:%M') }} às {{ item.hora_fim_excecao.strftime('%H:%M') }})
+                                            {% elif item.trabalha %}
+                                                Expediente especial ({{ item.inicio_expediente.strftime('%H:%M') }} às {{ item.fim_expediente.strftime('%H:%M') }})
+                                            {% else %}
+                                                Dia inteiro bloqueado
+                                            {% endif %}
+                                        </div>
+                                        {% if item.justificativa %}
+                                            <div class="small text-muted fst-italic mt-1">"{{ item.justificativa }}"</div>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <p class="text-muted small mb-0 py-2">Você não possui ausências ou bloqueios aprovados para datas futuras.</p>
+                    {% endif %}
+                </div>
+
+                <!-- ABA 2: HISTÓRICO PASSADO -->
+                <div class="tab-pane fade" id="pane-historico" role="tabpanel">
+                    {% if historico_passado %}
+                        <div class="list-group list-group-flush">
+                            {% for item in historico_passado %}
+                                <div class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center opacity-75">
+                                    <div>
+                                        <div class="fw-semibold text-dark small">{{ item.motivo_titulo }}</div>
+                                        <div class="small text-muted">
+                                            {% if item.data_inicio == item.data_fim %}
+                                                {{ item.data_inicio.strftime('%d/%m/%Y') }}
+                                            {% else %}
+                                                {{ item.data_inicio.strftime('%d/%m/%Y') }} a {{ item.data_fim.strftime('%d/%m/%Y') }}
+                                            {% endif %}
+                                            {% if item.considera_horario %}
+                                                ({{ item.hora_inicio_excecao.strftime('%H:%M') }} – {{ item.hora_fim_excecao.strftime('%H:%M') }})
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                    <span class="badge bg-secondary-subtle text-secondary">Concluído</span>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <p class="text-muted small mb-0 py-2">Nenhum registro anterior encontrado.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL LIMPO DE SOLICITAÇÃO DO COLABORADOR -->
+<div class="modal fade" id="modalSolicitarAusencia" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title fs-6 fw-bold">
+                    <i class="bi bi-calendar-x me-2 text-warning"></i>Solicitar Ausência / Bloqueio
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+
+            <form method="POST" action="{{ url_for('agenda.minhas_ausencias', empresa_id=empresa.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="tipo" value="excecao">
+                <input type="hidden" name="trabalha" value="0">
+                <input type="hidden" id="colab_considera_horario" name="considera_horario" value="false">
+
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small">Motivo *</label>
+                        <input type="text" class="form-control" name="motivo_titulo" placeholder="Ex: Consulta médica, Compromisso pessoal, Folga..." required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small d-block">Tipo de bloqueio *</label>
+                        <div class="btn-group w-100" role="group">
+                            <input type="radio" class="btn-check" name="modo_bloqueio" id="modoDiaTodo" value="dia" checked onchange="alternarModoBloqueioColab(false)">
+                            <label class="btn btn-outline-primary btn-sm" for="modoDiaTodo">Dia(s) Inteiro(s)</label>
+
+                            <input type="radio" class="btn-check" name="modo_bloqueio" id="modoParcial" value="parcial" onchange="alternarModoBloqueioColab(true)">
+                            <label class="btn btn-outline-primary btn-sm" for="modoParcial">Faixa de Horário no Dia</label>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-6" id="colDataInicio">
+                            <label class="form-label fw-semibold small">Data Inicial *</label>
+                            <input type="date" class="form-control" id="colab_data_inicio" name="data_inicio" min="{{ hoje.isoformat() }}" required>
+                        </div>
+                        <div class="col-6" id="colDataFim">
+                            <label class="form-label fw-semibold small">Data Final</label>
+                            <input type="date" class="form-control" id="colab_data_fim" name="data_fim" min="{{ hoje.isoformat() }}">
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3 d-none" id="blocoHorarioParcial">
+                        <div class="col-6">
+                            <label class="form-label fw-semibold small">Início do Bloqueio *</label>
+                            <input type="time" class="form-control" id="colab_hora_ini" name="hora_inicio_excecao">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fw-semibold small">Fim do Bloqueio *</label>
+                            <input type="time" class="form-control" id="colab_hora_fim" name="hora_fim_excecao">
+                        </div>
+                    </div>
+
+                    <div class="mb-0">
+                        <label class="form-label fw-semibold small">Observação / Justificativa</label>
+                        <textarea class="form-control" name="justificativa" rows="2" placeholder="Detalhes adicionais para o gestor..."></textarea>
+                    </div>
+                </div>
+
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Fechar</button>
+                    <button type="submit" class="btn btn-primary btn-sm px-3">Enviar Solicitação</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function alternarModoBloqueioColab(parcial) {
+    const campoConsidera = document.getElementById('colab_considera_horario');
+    const colDataFim = document.getElementById('colDataFim');
+    const colDataInicio = document.getElementById('colDataInicio');
+    const blocoHorario = document.getElementById('blocoHorarioParcial');
+    const inputDataIni = document.getElementById('colab_data_inicio');
+    const inputDataFim = document.getElementById('colab_data_fim');
+    const inputHoraIni = document.getElementById('colab_hora_ini');
+    const inputHoraFim = document.getElementById('colab_hora_fim');
+
+    if (parcial) {
+        campoConsidera.value = 'true';
+        colDataFim.classList.add('d-none');
+        colDataInicio.classList.replace('col-6', 'col-12');
+        inputDataFim.value = inputDataIni.value;
+        blocoHorario.classList.remove('d-none');
+        inputHoraIni.required = true;
+        inputHoraFim.required = true;
+    } else {
+        campoConsidera.value = 'false';
+        colDataFim.classList.remove('d-none');
+        colDataInicio.classList.replace('col-12', 'col-6');
+        blocoHorario.classList.add('d-none');
+        inputHoraIni.required = false;
+        inputHoraFim.required = false;
+    }
+}
+</script>
+{% endblock %}

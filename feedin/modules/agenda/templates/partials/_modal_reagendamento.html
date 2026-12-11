@@ -11,10 +11,21 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
 
-            <form id="form-reagendamento" onsubmit="confirmarReagendamentoDinamico(event)">
+            <form id="form-reagendamento"
+                  data-url-slots=""
+                  data-url-confirmar="/agenda/reagendar/confirmar"
+                  data-url-profissionais=""
+                  onsubmit="confirmarReagendamentoDinamico(event)">
                 <div class="modal-body p-3">
                     <input type="hidden" id="reagendamento_id" name="agendamento_id" value="">
                     <input type="hidden" id="reagendamento_data_iso_atual" value="">
+                    <input type="hidden" id="reagendamento_isento_multa" name="isento_multa_ausencia" value="0">
+
+                    {# Alerta contextual quando o reagendamento decorre de ausência do profissional #}
+                    <div id="alerta-ausencia-profissional" class="alert alert-info border-0 p-2.5 mb-3 d-none small">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        Remarcação sem custo motivada por ausência do profissional originalmente agendado.
+                    </div>
 
                     {# Resumo do Agendamento Atual #}
                     <div class="bg-light p-3 rounded-3 mb-3 border">
@@ -34,9 +45,22 @@
                         </div>
                     </div>
 
+                    {# Seleção do Profissional de Preferência #}
+                    <div class="mb-3" id="bloco-select-profissional-reagendamento">
+                        <label for="reagendamento_profissional_id" class="form-label small fw-bold mb-1">
+                            Profissional de Preferência:
+                        </label>
+                        <select id="reagendamento_profissional_id"
+                                name="profissional_id"
+                                class="form-select form-select-sm"
+                                onchange="recarregarHorariosReagendamento()">
+                            <option value="">Carregando profissionais...</option>
+                        </select>
+                    </div>
+
                     {# Seleção de Nova Data #}
                     <div class="mb-3">
-                        <label for="data_agendamento" class="form-label font-weight-bold">
+                        <label for="data_agendamento" class="form-label small fw-bold mb-1">
                             Escolha a Nova Data:
                         </label>
                         <input
@@ -46,11 +70,12 @@
                             class="form-control"
                             min="{{ data_atual }}"
                             max="{{ data_limite_maxima if modo_edicao else '' }}"
+                            onchange="recarregarHorariosReagendamento()"
                             required
                         >
 
                         {% if modo_edicao %}
-                            <small class="text-muted mt-1 d-block">
+                            <small class="text-muted mt-1 d-block" id="aviso-regra-remarcacao">
                                 <i class="bi bi-info-circle me-1"></i>
                                 Devido às regras de remarcação, você pode selecionar datas até
                                 <strong>{{ data_limite_maxima.split('-')|reverse|join('/') }}</strong>.

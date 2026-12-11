@@ -3840,112 +3840,6 @@ def _str_to_time(time_str: str) -> time | None:
         return None
 
 
-@empresa_bp.route('/<empresa_id>/excecoes/salvar', methods=['POST'])
-def salvar_excecao_calendario(empresa_id):
-    """
-    ===================================================================================
-    ROTA: salvar_excecao_calendario
-    ===================================================================================
-    Processa e persiste regras de exceção, recessos totais e ausências parciais
-    tanto para a Empresa quanto para um Colaborador específico.
-    ===================================================================================
-    """
-    try:
-        # 1. Coleta de Dados do Formulário
-        excecao_id = request.form.get('excecao_id')
-        contrato_id = request.form.get('contrato_id') or None
-
-        origem_str = request.form.get('origem', 'empresa').lower()
-        tipo_str = request.form.get('tipo', 'recesso').lower()
-
-        data_inicio_str = request.form.get('data_inicio')
-        data_fim_str = request.form.get('data_fim') or data_inicio_str
-
-        # Flags e Escopo
-        considera_horario = request.form.get('considera_horario') == 'true'
-        trabalha = request.form.get('trabalha') == 'true'
-
-        motivo_titulo = request.form.get('motivo_titulo', '').strip()
-        justificativa = request.form.get('justificativa', '').strip()
-
-        # Validações Básicas
-        if not data_inicio_str or not motivo_titulo:
-            return jsonify({'sucesso': False, 'mensagem': 'Data e Motivo são obrigatórios.'}), 400
-
-        data_inicio = date.fromisoformat(data_inicio_str)
-        data_fim = date.fromisoformat(data_fim_str)
-
-        if data_fim < data_inicio:
-            return jsonify({'sucesso': False, 'mensagem': 'A data final não pode ser menor que a inicial.'}), 400
-
-        # Enums
-        origem_enum = EseOrigemExcecaoEnum.COLABORADOR if contrato_id else EseOrigemExcecaoEnum.EMPRESA
-        tipo_enum = EseTipoExcecaoEnum.EXCECAO if tipo_str == 'excecao' else EseTipoExcecaoEnum.RECESSO
-
-        # 2. Processamento dos Horários
-        hora_inicio_excecao = None
-        hora_fim_excecao = None
-
-        inicio_exp = None
-        inicio_int = None
-        fim_int = None
-        fim_exp = None
-
-        if considera_horario:
-            # Caso A: Ausência Parcial em Faixa de Horas
-            hora_inicio_excecao = _str_to_time(request.form.get('hora_inicio_excecao'))
-            hora_fim_excecao = _str_to_time(request.form.get('hora_fim_excecao'))
-
-            if not hora_inicio_excecao or not hora_fim_excecao or hora_inicio_excecao >= hora_fim_excecao:
-                return jsonify(
-                    {'sucesso': False, 'mensagem': 'Informe uma faixa de horário válida para a ausência.'}), 400
-
-        elif trabalha:
-            # Caso B: Expediente Especial (Trabalho em dia atípico)
-            inicio_exp = _str_to_time(request.form.get('inicio_expediente'))
-            inicio_int = _str_to_time(request.form.get('inicio_intervalo'))
-            fim_int = _str_to_time(request.form.get('fim_intervalo'))
-            fim_exp = _str_to_time(request.form.get('fim_expediente'))
-
-        # 3. Persistência (Update ou Insert)
-        if excecao_id:
-            registro = EseExcecaoCalendario.query.get(excecao_id)
-            if not registro:
-                return jsonify({'sucesso': False, 'mensagem': 'Registro não encontrado.'}), 404
-        else:
-            import uuid
-            registro = EseExcecaoCalendario(id=str(uuid.uuid4()))
-            db.session.add(registro)
-
-        registro.empresa_id = empresa_id
-        registro.contrato_id = contrato_id
-        registro.origem = origem_enum
-        registro.tipo = tipo_enum
-        registro.data_inicio = data_inicio
-        registro.data_fim = data_fim
-        registro.considera_horario = considera_horario
-        registro.hora_inicio_excecao = hora_inicio_excecao
-        registro.hora_fim_excecao = hora_fim_excecao
-        registro.trabalha = trabalha
-        registro.inicio_expediente = inicio_exp
-        registro.inicio_intervalo = inicio_int
-        registro.fim_intervalo = fim_int
-        registro.fim_expediente = fim_exp
-        registro.motivo_titulo = motivo_titulo
-        registro.justificativa = justificativa
-
-        # ID do usuário logado (exemplo com Flask-Login)
-        # registro.atualizado_por_id = current_user.id
-
-        db.session.commit()
-
-        return jsonify({'sucesso': True, 'mensagem': 'Exceção salva com sucesso!'})
-
-    except Exception as e:
-        db.session.rollback()
-        return jsonify({'sucesso': False, 'mensagem': f'Erro ao salvar: {str(e)}'}), 500
-
-
 # -----------------------------------------------------------------------------------
 # 1. ROTA API: AVALIAÇÃO PREDITIVA DA DATA (AJAX)
 # -----------------------------------------------------------------------------------
@@ -4031,32 +3925,37 @@ def avaliar_data_excecao():
 # -----------------------------------------------------------------------------------
 # 2. ROTA DE EXCLUSÃO DE EXCEÇÃO
 # -----------------------------------------------------------------------------------
-@empresa_bp.route('/excecoes/<excecao_id>/excluir', methods=['POST'])
+@empresa_bp.route('/excecoes/<excecao_id>/excluir', methods=['POST'], endpoint='excluir_excecao')
+@login_required
 def excluir_excecao(excecao_id):
     """
-    Remove (ou inativa) um registro de exceção/recesso do calendário.
+    Inativa (soft-delete) um registro de exceção/recesso do calendário
+    para empresa ou colaborador e redireciona de volta à tela correspondente.
     """
     registro = EseExcecaoCalendario.query.get_or_404(excecao_id)
     empresa_id = registro.empresa_id
     contrato_id = registro.contrato_id
 
     try:
-        # Opção Soft-Delete (Recomendado para auditoria):
         registro.ativo = False
-
-        # Ou exclusão física:
-        # db.session.delete(registro)
-
         db.session.commit()
         flash('Registro de exceção removido com sucesso!', 'success')
     except Exception as e:
         db.session.rollback()
         flash(f'Erro ao remover registro: {str(e)}', 'danger')
 
-    # Redireciona de volta para a mesma tela de gestão de exceções
     if contrato_id:
-        return redirect(url_for('empresa.excecoes_colaborador', contrato_id=contrato_id))
-    return redirect(url_for('empresa.excecoes_empresa', empresa_id=empresa_id))
+        try:
+            return redirect(url_for('empresa.excecoes_colaborador', empresa_id=int(empresa_id), contrato_id=int(contrato_id)))
+        except (TypeError, ValueError):
+            return redirect(url_for('empresa.excecoes_colaborador', contrato_id=contrato_id))
+
+    # Redireciona para a tela de exceções da empresa passando empresa_id explicitamente
+    for endpoint_candidato in ('empresa.excecoes_empresa', 'empresa.configurar_excecoes'):
+        if endpoint_candidato in current_app.view_functions:
+            return redirect(url_for(endpoint_candidato, empresa_id=empresa_id))
+
+    return redirect(request.referrer or url_for('empresa.detalhe_empresa', empresa_id=empresa_id))
 
 
 @empresa_bp.route('/colaborador/admissao/<token>', methods=['GET', 'POST'])

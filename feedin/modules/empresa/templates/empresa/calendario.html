@@ -498,7 +498,7 @@
             <div class="modal-body p-0">
                 <p class="text-muted mb-3" style="font-size: 0.72rem; line-height: 1.2;">Abra a empresa em um feriado ou defina horários diferenciados de funcionamento para uma data específica.</p>
 
-                <form method="POST" action="{{ url_for('empresa.salvar_excecao', empresa_id=ese_empresa.id) }}">
+                <form method="POST" action="{{ url_for('empresa.excecoes_empresa', empresa_id=ese_empresa.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                     <div class="row g-2 mb-3">
                         <div class="col-6">

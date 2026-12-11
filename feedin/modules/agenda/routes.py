@@ -474,6 +474,16 @@ def dashboard_empresa(empresa_id):
         ColaboradorContrato.status_profissional == 'ativo'
     ).first()
 
+    if not contrato_colaborador and hasattr(ColaboradorContrato, 'id_usuario'):
+        try:
+            contrato_colaborador = ColaboradorContrato.query.filter(
+                ColaboradorContrato.id_local == empresa_id,
+                ColaboradorContrato.id_usuario == current_user.id,
+                ColaboradorContrato.status_profissional == 'ativo'
+            ).first()
+        except Exception:
+            pass
+
     e_colaborador = contrato_colaborador is not None
     is_super_admin = bool(getattr(current_user, 'is_admin', False))
 
@@ -1008,6 +1018,7 @@ def dashboard_empresa(empresa_id):
         pode_gerenciar=pode_gerenciar,
         e_colaborador=e_colaborador,
         colaboradorcontrato=contrato_colaborador,
+        contrato_usuario=contrato_colaborador,
         hoje=hoje
     )
 
@@ -3587,6 +3598,36 @@ def obter_escala_vigente_colaborador(contrato_id, data_alvo):
     return escala_vencedora
 
 
+def _slot_colide_com_excecoes_parciais(
+    data_ref: date,
+    inicio_slot: time,
+    fim_slot: time,
+    excecoes_dia: list
+) -> bool:
+    """
+    Retorna True apenas se o intervalo [inicio_slot, fim_slot] colidir
+    com alguma exceção parcial (considera_horario=True) ativa no dia.
+    """
+    slot_ini_dt = datetime.combine(data_ref, inicio_slot)
+    slot_fim_dt = datetime.combine(data_ref, fim_slot)
+
+    for exc in excecoes_dia:
+        if not getattr(exc, 'ativo', True):
+            continue
+        if not getattr(exc, 'considera_horario', False):
+            continue
+        if not exc.hora_inicio_excecao or not exc.hora_fim_excecao:
+            continue
+
+        bloq_ini_dt = datetime.combine(data_ref, exc.hora_inicio_excecao)
+        bloq_fim_dt = datetime.combine(data_ref, exc.hora_fim_excecao)
+
+        if slot_ini_dt < bloq_fim_dt and slot_fim_dt > bloq_ini_dt:
+            return True
+
+    return False
+
+
 def calcular_slots_disponiveis_colaborador(
         empresa_id: int,
         contrato_id: int,
@@ -3595,9 +3636,9 @@ def calcular_slots_disponiveis_colaborador(
         duracao_minutos_override: int = None
 ):
     """
-    REAPROVEITADA & REFINADA:
-    Calcula as janelas livres para um colaborador específico (contrato_id).
-    Pode receber 'taxonomia_id' (para serviço único) OU 'duracao_minutos_override' (soma do rascunho).
+    Calcula as janelas livres para um colaborador específico (contrato_id),
+    respeitando EseExcecaoCalendario (empresa + colaborador, dia inteiro e parcial),
+    expedientes especiais e horários já passados ou ocupados.
     """
     if isinstance(data_alvo, str):
         try:
@@ -3605,18 +3646,59 @@ def calcular_slots_disponiveis_colaborador(
         except ValueError:
             data_alvo = obter_hora_local().date()
 
-    # 1. Checagem de Feriado/Exceção Global da Empresa
-    excecao_empresa = EmpresaCalendarioExcecao.query.filter_by(
-        empresa_id=empresa_id,
-        data_excecao=data_alvo
-    ).first()
+    agora = obter_hora_local().replace(tzinfo=None)
+    if data_alvo < agora.date():
+        return []
 
-    if excecao_empresa and not excecao_empresa.trabalha_no_dia:
-        return []  # Empresa fechada no feriado
+    emp_str = str(empresa_id).strip()
+    contrato_str = str(contrato_id).strip()
 
-    # 2. Resolução da Escala Individual do Colaborador
+    # 1. Busca todas as exceções ATIVAS do dia (da Empresa e do Colaborador)
+    excecoes_dia = EseExcecaoCalendario.query.filter(
+        EseExcecaoCalendario.empresa_id == emp_str,
+        EseExcecaoCalendario.ativo == True,
+        EseExcecaoCalendario.data_inicio <= data_alvo,
+        EseExcecaoCalendario.data_fim >= data_alvo,
+        or_(
+            EseExcecaoCalendario.contrato_id.is_(None),
+            EseExcecaoCalendario.contrato_id == '',
+            EseExcecaoCalendario.contrato_id == contrato_str
+        )
+    ).all()
+
+    # Fecha o dia inteiro APENAS se houver exceção de dia todo (considera_horario=False) sem trabalho (trabalha=False)
+    dia_fechado = any(
+        (not getattr(exc, 'considera_horario', False)) and (not getattr(exc, 'trabalha', False))
+        for exc in excecoes_dia
+    )
+    if dia_fechado:
+        return []
+
+    # 2. Resolução da Escala Individual do Colaborador (com eventual sobreposição de expediente especial)
     escala = obter_escala_vigente_colaborador(contrato_id, data_alvo)
-    if not escala:
+
+    exc_expediente_especial = next(
+        (
+            exc for exc in excecoes_dia
+            if (not getattr(exc, 'considera_horario', False))
+            and getattr(exc, 'trabalha', False)
+            and exc.inicio_expediente
+            and exc.fim_expediente
+        ),
+        None
+    )
+
+    if exc_expediente_especial:
+        ini_exp = exc_expediente_especial.inicio_expediente
+        fim_exp = exc_expediente_especial.fim_expediente
+        ini_int = exc_expediente_especial.inicio_intervalo
+        fim_int = exc_expediente_especial.fim_intervalo
+    elif escala:
+        ini_exp = escala.inicio_expediente
+        fim_exp = escala.fim_expediente
+        ini_int = escala.inicio_intervalo
+        fim_int = escala.fim_intervalo
+    else:
         return []  # Sem expediente para este colaborador no dia
 
     # 3. Duração do Serviço (Prioriza a soma customizada se enviada)
@@ -3638,27 +3720,42 @@ def calcular_slots_disponiveis_colaborador(
         if duracao_delta.total_seconds() == 0:
             duracao_delta = timedelta(minutes=30)
 
-    # 4. Agendamentos Existentes do Colaborador no Dia
+    # 4. Agendamentos Existentes do Colaborador no Dia (inclui itens vinculados e atendimentos já realizados)
     inicio_dia = datetime.combine(data_alvo, time.min)
     fim_dia = datetime.combine(data_alvo, time.max)
 
-    agendamentos_existentes = AghAgendamento.query.filter(
-        AghAgendamento.profissional_id == contrato_id,
-        AghAgendamento.data_hora_inicio >= inicio_dia,
-        AghAgendamento.data_hora_inicio <= fim_dia,
-        AghAgendamento.status.in_(['confirmado', 'pendente', 'em_andamento'])
-    ).all()
+    status_bloqueantes = [
+        'confirmado', 'pendente', 'agendado', 'aguardando',
+        'em_andamento', 'em_atendimento', 'concluido', 'finalizado',
+        'aguardando_confirmacao_cliente'
+    ]
+
+    agendamentos_existentes = (
+        AghAgendamento.query
+        .outerjoin(AghAgendamento.itens)
+        .filter(
+            AghAgendamento.empresa_id == empresa_id,
+            AghAgendamento.data_hora_inicio >= inicio_dia,
+            AghAgendamento.data_hora_inicio <= fim_dia,
+            AghAgendamento.status.in_(status_bloqueantes),
+            or_(
+                AghAgendamento.profissional_id == contrato_id,
+                AghAgendamentoItem.colaborador_id_contrato == contrato_str
+            )
+        )
+        .distinct()
+        .all()
+    )
 
     # 5. Geração e Filtragem dos Slots
     slots_livres = []
     passo = timedelta(minutes=30)
-    agora = obter_hora_local()  # Uso da utilidade de fuso do projeto
 
-    dt_expediente_inicio = datetime.combine(data_alvo, escala.inicio_expediente)
-    dt_expediente_fim = datetime.combine(data_alvo, escala.fim_expediente)
+    dt_expediente_inicio = datetime.combine(data_alvo, ini_exp)
+    dt_expediente_fim = datetime.combine(data_alvo, fim_exp)
 
-    dt_intervalo_inicio = datetime.combine(data_alvo, escala.inicio_intervalo) if escala.inicio_intervalo else None
-    dt_intervalo_fim = datetime.combine(data_alvo, escala.fim_intervalo) if escala.fim_intervalo else None
+    dt_intervalo_inicio = datetime.combine(data_alvo, ini_int) if ini_int else None
+    dt_intervalo_fim = datetime.combine(data_alvo, fim_int) if fim_int else None
 
     dt_atual = dt_expediente_inicio
     while dt_atual + duracao_delta <= dt_expediente_fim:
@@ -3670,11 +3767,20 @@ def calcular_slots_disponiveis_colaborador(
             if (dt_atual < dt_intervalo_fim) and (dt_fim_slot > dt_intervalo_inicio):
                 em_intervalo = True
 
-        # B) Checa choque com agendamento do colaborador
-        tem_conflito = False
+        # B) Checa bloqueios parciais (considera_horario=True) da empresa ou do colaborador
+        em_excecao_parcial = False
         if not em_intervalo:
+            em_excecao_parcial = _slot_colide_com_excecoes_parciais(
+                data_ref=data_alvo,
+                inicio_slot=dt_atual.time(),
+                fim_slot=dt_fim_slot.time(),
+                excecoes_dia=excecoes_dia
+            )
+
+        # C) Checa choque com agendamento do colaborador (janela agendada e janela real)
+        tem_conflito = False
+        if not em_intervalo and not em_excecao_parcial:
             for ag in agendamentos_existentes:
-                # Remove timezone se necessário para comparação homogênea
                 ag_ini = ag.data_hora_inicio.replace(tzinfo=None) if ag.data_hora_inicio else None
                 ag_fim = ag.data_hora_fim.replace(tzinfo=None) if ag.data_hora_fim else None
 
@@ -3683,10 +3789,19 @@ def calcular_slots_disponiveis_colaborador(
                         tem_conflito = True
                         break
 
-        # C) Checa se é horário passado (se a consulta for para HOJE)
-        eh_passado = (data_alvo == agora.date()) and (dt_atual < agora.replace(tzinfo=None))
+                ag_ini_real = getattr(ag, 'data_hora_inicio_real', None)
+                ag_fim_real = getattr(ag, 'data_hora_fim_real', None)
+                if ag_ini_real and ag_fim_real:
+                    r_ini = ag_ini_real.replace(tzinfo=None)
+                    r_fim = ag_fim_real.replace(tzinfo=None)
+                    if (dt_atual < r_fim) and (dt_fim_slot > r_ini):
+                        tem_conflito = True
+                        break
 
-        if not em_intervalo and not tem_conflito and not eh_passado:
+        # D) Checa se é horário passado (se a consulta for para HOJE)
+        eh_passado = (data_alvo == agora.date()) and (dt_atual <= agora)
+
+        if not em_intervalo and not em_excecao_parcial and not tem_conflito and not eh_passado:
             slots_livres.append(dt_atual.strftime("%H:%M"))
 
         dt_atual += passo
@@ -11329,3 +11444,163 @@ def aplicar_cookie_agenda_habilitado(response, max_age_dias=365):
 
 def usuario_tem_cookie_agenda():
     return request.cookies.get(COOKIE_AGENDA_HABILITADO) == '1'
+
+@agenda_bp.route('/empresa/<int:empresa_id>/minhas-ausencias', methods=['GET', 'POST'], endpoint='minhas_ausencias')
+@login_required
+@requer_modulo('agenda')
+def minhas_ausencias(empresa_id):
+    empresa = EseEmpresa.query.get_or_404(empresa_id)
+    usuario_uuid = str(getattr(current_user, 'id', getattr(current_user, 'uuid', ''))).strip().lower()
+
+    contrato = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.id_cadastro_cliente == usuario_uuid,
+        ColaboradorContrato.status_profissional == 'ativo'
+    ).first()
+
+    if not contrato:
+        flash("Você não possui vínculo ativo de colaborador nesta empresa.", "warning")
+        return redirect(url_for('agenda.dashboard_empresa', empresa_id=empresa_id))
+
+    if request.method == 'POST':
+        try:
+            # Se o próprio gestor estiver usando a tela dele, aprova automático; colaborador entra pendente (ativo=False)
+            eh_gestor = (getattr(contrato, 'papel_nivel', 0) or 0) >= 600 or bool(getattr(current_user, 'is_admin', False))
+
+            processar_gravacao_excecao(
+                empresa_id=empresa.id,
+                contrato_id=contrato.id,
+                form_data=request.form,
+                aprovacao_automatica=eh_gestor
+            )
+
+            if eh_gestor:
+                flash("Bloqueio registrado e ativado na sua grade!", "success")
+            else:
+                flash("Solicitação enviada! Ela ficará visível na sua grade assim que o gestor aprovar.", "info")
+
+            return redirect(url_for('agenda.minhas_ausencias', empresa_id=empresa_id))
+        except Exception as e:
+            db.session.rollback()
+            flash(f"Não foi possível registrar a solicitação: {str(e)}", "danger")
+
+    hoje = datetime.now(ZoneInfo('America/Sao_Paulo')).date()
+
+    pendentes = EseExcecaoCalendario.query.filter_by(
+        empresa_id=str(empresa.id),
+        contrato_id=str(contrato.id),
+        ativo=False
+    ).order_by(EseExcecaoCalendario.data_inicio.asc()).all()
+
+    aprovadas_futuras = EseExcecaoCalendario.query.filter(
+        EseExcecaoCalendario.empresa_id == str(empresa.id),
+        EseExcecaoCalendario.contrato_id == str(contrato.id),
+        EseExcecaoCalendario.ativo == True,
+        EseExcecaoCalendario.data_fim >= hoje
+    ).order_by(EseExcecaoCalendario.data_inicio.asc()).all()
+
+    historico_passado = EseExcecaoCalendario.query.filter(
+        EseExcecaoCalendario.empresa_id == str(empresa.id),
+        EseExcecaoCalendario.contrato_id == str(contrato.id),
+        EseExcecaoCalendario.ativo == True,
+        EseExcecaoCalendario.data_fim < hoje
+    ).order_by(EseExcecaoCalendario.data_inicio.desc()).limit(15).all()
+
+    return render_template(
+        'agenda/minhas_ausencias.html',
+        empresa=empresa,
+        contrato=contrato,
+        pendentes=pendentes,
+        aprovadas_futuras=aprovadas_futuras,
+        historico_passado=historico_passado,
+        hoje=hoje
+    )
+
+
+@agenda_bp.route('/empresa/<int:empresa_id>/minhas-ausencias/<string:excecao_id>/cancelar', methods=['POST'], endpoint='cancelar_minha_ausencia')
+@login_required
+@requer_modulo('agenda')
+def cancelar_minha_ausencia(empresa_id, excecao_id):
+    usuario_uuid = str(getattr(current_user, 'id', getattr(current_user, 'uuid', ''))).strip().lower()
+    contrato = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.id_cadastro_cliente == usuario_uuid,
+        ColaboradorContrato.status_profissional == 'ativo'
+    ).first_or_404()
+
+    excecao = EseExcecaoCalendario.query.filter_by(
+        id=excecao_id,
+        empresa_id=str(empresa_id),
+        contrato_id=str(contrato.id),
+        ativo=False  # Colaborador só pode cancelar por aqui enquanto ainda estiver pendente
+    ).first_or_404()
+
+    db.session.delete(excecao)
+    db.session.commit()
+    flash("Solicitação pendente cancelada.", "success")
+    return redirect(url_for('agenda.minhas_ausencias', empresa_id=empresa_id))
+
+
+@agenda_bp.route('/agendamento/<int:agendamento_id>/aceitar-substituto', methods=['GET', 'POST'], endpoint='aceitar_substituto')
+def aceitar_substituto(agendamento_id):
+    """
+    Permite ao cliente confirmar a troca de profissional mantendo data e horário originais.
+    """
+    agendamento = AghAgendamento.query.get_or_404(agendamento_id)
+    novo_contrato_id = request.args.get('novo_contrato', type=int) or request.form.get('novo_contrato', type=int)
+
+    if agendamento.status != 'aguardando_confirmacao_cliente' or not novo_contrato_id:
+        flash("Esta solicitação de troca já foi processada ou expirou.", "info")
+        return redirect(url_for('agenda.dashboard_cliente'))
+
+    novo_profissional = ColaboradorContrato.query.filter_by(
+        id=novo_contrato_id,
+        id_local=agendamento.empresa_id,
+        status_profissional='ativo'
+    ).first_or_404()
+
+    # Revalida disponibilidade no momento do clique para evitar dupla reserva
+    slots = calcular_slots_disponiveis_colaborador(
+        empresa_id=agendamento.empresa_id,
+        contrato_id=novo_profissional.id,
+        data_alvo=agendamento.data_hora_inicio.date()
+    )
+    if agendamento.data_hora_inicio.strftime("%H:%M") not in slots:
+        flash(
+            f"O horário das {agendamento.data_hora_inicio.strftime('%H:%M')} com {novo_profissional.nome} "
+            "não está mais disponível. Escolha um novo horário abaixo.",
+            "warning"
+        )
+        return redirect(url_for('agenda.reagendar_cliente', agendamento_id=agendamento.id))
+
+    # Efetiva a troca no agendamento e nos itens vinculados ao profissional ausente
+    agendamento.profissional_id = novo_profissional.id
+    for item in (agendamento.itens or []):
+        item.colaborador_id_contrato = str(novo_profissional.id)
+
+    agendamento.status = 'confirmado'
+    db.session.commit()
+
+    flash(f"Agendamento confirmado com {novo_profissional.nome} para {agendamento.data_hora_inicio.strftime('%d/%m às %H:%M')}!", "success")
+    return redirect(url_for('agenda.dashboard_cliente'))
+
+
+@agenda_bp.route('/agendamento/<int:agendamento_id>/reagendar', methods=['GET'], endpoint='reagendar_cliente')
+@login_required
+def reagendar_cliente(agendamento_id):
+    """
+    Ponto de entrada para links de notificação/WhatsApp de reagendamento.
+    Redireciona para o dashboard do cliente acionando automaticamente o modal dinâmico.
+    """
+    agendamento = AghAgendamento.query.get_or_404(agendamento_id)
+
+    # Segurança: garante que o agendamento pertence ao usuário logado
+    usuario_uuid = str(getattr(current_user, 'id', getattr(current_user, 'uuid', ''))).strip().lower()
+    cliente_ag = getattr(agendamento, 'cliente', None)
+    cliente_uid = str(getattr(cliente_ag, 'usuario_id', '') or getattr(agendamento, 'cliente_id', '')).strip().lower()
+
+    if cliente_uid and usuario_uuid and cliente_uid != usuario_uuid:
+        flash("Você não tem permissão para alterar este agendamento.", "warning")
+        return redirect(url_for('agenda.dashboard_cliente'))
+
+    return redirect(url_for('agenda.dashboard_cliente', abrir_reagendamento=agendamento.id))

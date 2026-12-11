@@ -1,3 +1,13 @@
+import threading
+from datetime import datetime, timedelta, time as dt_time
+from typing import Optional, Dict, Any
+from flask import current_app, url_for
+from sqlalchemy import or_
+
+from feedin import database as db
+from feedin.modules.agenda.models import AghAgendamento, AghAgendamentoItem
+
+
 import uuid
 import threading
 import smtplib
@@ -12,13 +22,13 @@ from email.mime.multipart import MIMEMultipart
 from flask import current_app
 
 from feedin import database as db
-from feedin.modules.auth.models import ModCadastroCliente
+from feedin.modules.auth.models import ModCadastroCliente, ModFilaAtivacaoCliente
 from feedin.modules.agenda.models import AghNotificacao, AghAgendamento
 from feedin.modules.empresa.models import (
     ClienteBeneficiario,
     ClienteContato,
     EseLogMensagemAutomatica,
-    EseNotificacao
+    EseNotificacao,EseColaboradorServicoHabilidade,
 )
 
 logger = logging.getLogger(__name__)
@@ -530,3 +540,111 @@ def disparar_mensagem_cliente(
 def _enviar_para_gateway_externo(canal: str, destinatario: str, titulo: str, mensagem: str) -> bool:
     logger.info(f"[GATEWAY DISPARADO] [{canal.upper()}] Para: {destinatario} | Título: {titulo}")
     return True
+
+def _buscar_colaborador_substituto_disponivel(
+    empresa_id: int,
+    agendamento: AghAgendamento,
+    contrato_excluido_id: str
+) -> Optional[ColaboradorContrato]:
+    """
+    Localiza outro colaborador ativo na empresa habilitado para todos os serviços
+    do agendamento e com janela livre na mesma data/horário.
+    """
+    data_ag = agendamento.data_hora_inicio.date()
+    hora_ini_ag = agendamento.data_hora_inicio.time()
+
+    # Coleta taxonomias e duração total dos itens vinculados ao colaborador ausente
+    itens_afetados = [
+        it for it in (agendamento.itens or [])
+        if str(getattr(it, 'colaborador_id_contrato', '')).strip() == str(contrato_excluido_id).strip()
+    ]
+
+    taxonomias_necessarias = {
+        getattr(it.servico, 'taxonomia_id', None)
+        for it in itens_afetados
+        if getattr(it, 'servico', None) and getattr(it.servico, 'taxonomia_id', None)
+    }
+
+    duracao_total_min = sum(
+        (getattr(it.servico, 'duracao_em_minutos', 30) or 30)
+        for it in itens_afetados
+    ) or 30
+
+    candidatos = ColaboradorContrato.query.filter(
+        ColaboradorContrato.id_local == empresa_id,
+        ColaboradorContrato.status_profissional == 'ativo',
+        ColaboradorContrato.id != int(contrato_excluido_id)
+    ).all()
+
+    for candidato in candidatos:
+        # 1. Verifica habilitação técnica nos serviços exigidos
+        if taxonomias_necessarias and 'EseServicoColaborador' in globals():
+            habilitados = {
+                sc.taxonomia_id for sc in EseServicoColaborador.query.filter_by(
+                    contrato_id=candidato.id,
+                    ativo=True
+                ).all()
+            }
+            if not taxonomias_necessarias.issubset(habilitados):
+                continue
+
+        # 2. Reutiliza o motor de disponibilidade já corrigido para validar escala, exceções e conflitos
+        slots_livres = calcular_slots_disponiveis_colaborador(
+            empresa_id=empresa_id,
+            contrato_id=candidato.id,
+            data_alvo=data_ag,
+            duracao_minutos_override=duracao_total_min
+        )
+
+        if hora_ini_ag.strftime("%H:%M") in slots_livres:
+            return candidato
+
+    return None
+
+
+def _notificar_cliente_impactado(
+    agendamento: AghAgendamento,
+    titulo: str,
+    mensagem: str,
+    tipo_evento: str,
+    payload_extra: Dict[str, Any]
+) -> None:
+    """
+    Envia notificação In-App (para usuários com UUID) e dispara WhatsApp/E-mail
+    (incluindo fallback para clientes avulsos via ModFilaAtivacaoCliente).
+    """
+    cliente_id = getattr(agendamento, 'cliente_id', None)
+    uuid_cliente = _resolver_usuario_uuid(cliente_id) if cliente_id else None
+
+    if uuid_cliente:
+        AghNotificacaoService.criar_notificacao(
+            empresa_id=agendamento.empresa_id,
+            destinatario_id=uuid_cliente,
+            papel_destinatario='cliente',
+            agendamento_id=agendamento.id,
+            beneficiario_id=getattr(agendamento, 'beneficiario_id', None),
+            titulo=titulo,
+            mensagem=mensagem,
+            tipo_evento=tipo_evento,
+            nivel="warning",
+            payload_extra=payload_extra
+        )
+
+        canal, destino = resolver_canal_preferencial(cliente_id)
+    else:
+        # Fallback para agendamento avulso sem conta vinculada
+        canal, destino = None, None
+        fila = ModFilaAtivacaoCliente.query.filter_by(agendamento_id=agendamento.id).first()
+        if fila and getattr(fila, 'whatsapp', None):
+            canal = 'whatsapp'
+            destino = str(fila.whatsapp).strip()
+
+    if canal and destino and current_app:
+        app_instance = current_app._get_current_object()
+        thread = threading.Thread(
+            target=AghNotificacaoService._disparar_canal_externo_bg,
+            args=(app_instance, canal, destino, titulo, mensagem)
+        )
+        thread.daemon = True
+        thread.start()
+
