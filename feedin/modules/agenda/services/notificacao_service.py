@@ -20,7 +20,7 @@ from feedin.modules.empresa.models import (
     EseLogMensagemAutomatica,
     EseNotificacao, ColaboradorContrato, EseColaboradorServicoHabilidade,
 )
-from feedin.modules.agenda.routes import calcular_slots_disponiveis_colaborador
+
 logger = logging.getLogger(__name__)
 
 # Fuso horário padrão do sistema
@@ -540,6 +540,8 @@ def _buscar_colaborador_substituto_disponivel(
     Localiza outro colaborador ativo na empresa habilitado para todos os serviços
     do agendamento e com janela livre na mesma data/horário.
     """
+    from feedin.modules.agenda.routes import calcular_slots_disponiveis_colaborador
+
     data_ag = agendamento.data_hora_inicio.date()
     hora_ini_ag = agendamento.data_hora_inicio.time()
 
