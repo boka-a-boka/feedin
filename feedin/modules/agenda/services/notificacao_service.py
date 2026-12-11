@@ -1,13 +1,3 @@
-import threading
-from datetime import datetime, timedelta, time as dt_time
-from typing import Optional, Dict, Any
-from flask import current_app, url_for
-from sqlalchemy import or_
-
-from feedin import database as db
-from feedin.modules.agenda.models import AghAgendamento, AghAgendamentoItem
-
-
 import uuid
 import threading
 import smtplib
@@ -28,9 +18,9 @@ from feedin.modules.empresa.models import (
     ClienteBeneficiario,
     ClienteContato,
     EseLogMensagemAutomatica,
-    EseNotificacao,EseColaboradorServicoHabilidade,
+    EseNotificacao, ColaboradorContrato, EseColaboradorServicoHabilidade,
 )
-
+from feedin.modules.agenda.routes import calcular_slots_disponiveis_colaborador
 logger = logging.getLogger(__name__)
 
 # Fuso horário padrão do sistema
@@ -553,39 +543,57 @@ def _buscar_colaborador_substituto_disponivel(
     data_ag = agendamento.data_hora_inicio.date()
     hora_ini_ag = agendamento.data_hora_inicio.time()
 
-    # Coleta taxonomias e duração total dos itens vinculados ao colaborador ausente
+    # Coleta serviços exigidos e duração total dos itens vinculados ao colaborador ausente
     itens_afetados = [
         it for it in (agendamento.itens or [])
         if str(getattr(it, 'colaborador_id_contrato', '')).strip() == str(contrato_excluido_id).strip()
     ]
 
-    taxonomias_necessarias = {
-        getattr(it.servico, 'taxonomia_id', None)
-        for it in itens_afetados
-        if getattr(it, 'servico', None) and getattr(it.servico, 'taxonomia_id', None)
-    }
+    servicos_necessarios = set()
+    for it in itens_afetados:
+        srv_id = (
+            getattr(it, 'servico_oferecido_id', None)
+            or getattr(it, 'servico_id', None)
+            or getattr(getattr(it, 'servico', None), 'id', None)
+        )
+        if srv_id is not None:
+            servicos_necessarios.add(int(srv_id))
 
     duracao_total_min = sum(
-        (getattr(it.servico, 'duracao_em_minutos', 30) or 30)
+        (
+            getattr(getattr(it, 'servico', None), 'duracao_minutos', None)
+            or getattr(getattr(it, 'servico', None), 'duracao_em_minutos', None)
+            or getattr(getattr(it, 'servico', None), 'tempo_duracao', None)
+            or 30
+        )
         for it in itens_afetados
     ) or 30
 
-    candidatos = ColaboradorContrato.query.filter(
+    try:
+        excluido_int = int(str(contrato_excluido_id).strip())
+    except (ValueError, TypeError):
+        excluido_int = None
+
+    query_candidatos = ColaboradorContrato.query.filter(
         ColaboradorContrato.id_local == empresa_id,
         ColaboradorContrato.status_profissional == 'ativo',
-        ColaboradorContrato.id != int(contrato_excluido_id)
-    ).all()
+    )
+    if excluido_int is not None:
+        query_candidatos = query_candidatos.filter(ColaboradorContrato.id != excluido_int)
+
+    candidatos = query_candidatos.all()
 
     for candidato in candidatos:
-        # 1. Verifica habilitação técnica nos serviços exigidos
-        if taxonomias_necessarias and 'EseServicoColaborador' in globals():
+        # 1. Verifica habilitação técnica nos serviços exigidos (serviço oferecido)
+        if servicos_necessarios:
             habilitados = {
-                sc.taxonomia_id for sc in EseServicoColaborador.query.filter_by(
-                    contrato_id=candidato.id,
-                    ativo=True
+                int(sc.servico_oferecido_id)
+                for sc in EseColaboradorServicoHabilidade.query.filter_by(
+                    contrato_id=candidato.id
                 ).all()
+                if sc.servico_oferecido_id is not None
             }
-            if not taxonomias_necessarias.issubset(habilitados):
+            if not servicos_necessarios.issubset(habilitados):
                 continue
 
         # 2. Reutiliza o motor de disponibilidade já corrigido para validar escala, exceções e conflitos
