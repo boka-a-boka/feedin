@@ -3738,10 +3738,7 @@ def calcular_slots_disponiveis_colaborador(
             AghAgendamento.data_hora_inicio >= inicio_dia,
             AghAgendamento.data_hora_inicio <= fim_dia,
             AghAgendamento.status.in_(status_bloqueantes),
-            or_(
-                AghAgendamento.profissional_id == contrato_id,
-                AghAgendamentoItem.colaborador_id_contrato == contrato_str
-            )
+            AghAgendamentoItem.colaborador_id_contrato == contrato_str
         )
         .distinct()
         .all()
