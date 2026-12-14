@@ -1,12 +1,65 @@
 # main.py
+import re
+from urllib.parse import urlparse, parse_qs
 from flask import render_template
 from feedin import create_app, database
+
+
+def extrair_embed_video(texto: str):
+    if not texto:
+        return None
+
+    urls = re.findall(r'https?://[^\s<>"\']+', texto)
+    for raw_url in urls:
+        url_limpa = raw_url.rstrip('.,);!?]')
+        try:
+            parsed = urlparse(url_limpa)
+        except Exception:
+            continue
+
+        host = (parsed.netloc or '').lower().lstrip('www.')
+        path = parsed.path or ''
+
+        # 1. YouTube (watch, youtu.be, shorts, embed)
+        video_id = None
+        if host == 'youtu.be':
+            partes = [p for p in path.split('/') if p]
+            if partes:
+                video_id = partes[0]
+        elif host in ('youtube.com', 'm.youtube.com', 'music.youtube.com'):
+            if path == '/watch':
+                video_id = parse_qs(parsed.query).get('v', [None])[0]
+            elif path.startswith('/shorts/') or path.startswith('/embed/'):
+                partes = [p for p in path.split('/') if p]
+                if len(partes) >= 2:
+                    video_id = partes[1]
+
+        if video_id and re.fullmatch(r'[A-Za-z0-9_-]{6,20}', video_id):
+            return {
+                'plataforma': 'youtube',
+                'embed_url': f'https://www.youtube-nocookie.com/embed/{video_id}',
+                'url_original': url_limpa,
+            }
+
+        # 2. TikTok (links com /video/<id>)
+        if host in ('tiktok.com', 'm.tiktok.com'):
+            match = re.search(r'/video/(\d+)', path)
+            if match:
+                tt_id = match.group(1)
+                return {
+                    'plataforma': 'tiktok',
+                    'embed_url': f'https://www.tiktok.com/embed/v2/{tt_id}',
+                    'url_original': url_limpa,
+                }
+
+    return None
 
 
 # Solicita a construção de uma instância limpa do aplicativo
 app = create_app()
 
 app.jinja_env.cache = {}  # Desativa o cache do Jinja em ambiente de desenvolvimento
+app.jinja_env.globals["extrair_embed_video"] = extrair_embed_video
 
 
 @app.route("/agenda-pro")

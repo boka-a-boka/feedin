@@ -227,6 +227,29 @@
                         {% endif %}
                     </div>
 
+                    {# 🎬 EMBED EXTERNO DE VÍDEO (YOUTUBE / TIKTOK - SEM ARMAZENAR NO DISCO) #}
+                    {% if not eh_sistema and extrair_embed_video is defined %}
+                        {% set fonte_texto_video = (post_obj.post_original.conteudo if (eh_repost and post_obj and post_obj.post_original and post_obj.post_original.conteudo) else texto_exibicao) %}
+                        {% set embed_video = extrair_embed_video(fonte_texto_video) %}
+                        {% if embed_video %}
+                            <div class="mt-2 mb-3 feedin-video-embed-box"
+                                 data-embed-url="{{ embed_video.embed_url }}"
+                                 data-plataforma="{{ embed_video.plataforma }}">
+                                <div class="ratio ratio-16x9 rounded-4 overflow-hidden bg-dark position-relative d-flex align-items-center justify-content-center feedin-video-placeholder"
+                                     style="cursor: pointer;"
+                                     onclick="ativarPlayerVideoCard(this)">
+                                    <div class="text-center text-white p-3">
+                                        <i class="bi bi-play-circle-fill fs-1 d-block mb-2 text-warning"></i>
+                                        <span class="fw-bold d-block">
+                                            Assistir vídeo do {{ 'YouTube' if embed_video.plataforma == 'youtube' else 'TikTok' }}
+                                        </span>
+                                        <small class="text-white-50 d-block mt-1">Reprodução externa via link, sem ocupar espaço no servidor</small>
+                                    </div>
+                                </div>
+                            </div>
+                        {% endif %}
+                    {% endif %}
+
                     <div style="clear: both;"></div>
 
                     {# 👥 QUEM APARECE NA PUBLICAÇÃO #}
@@ -536,47 +559,76 @@
 
     <script>
     function obterCsrfTokenMarcacao() {
-    const meta = document.querySelector('meta[name="csrf-token"]');
-    if (meta && meta.content) return meta.content;
-    const input = document.querySelector('input[name="csrf_token"]');
-    return input ? input.value : '';
-}
-
-window.solicitarOlhaEuAliUniversal = async function(postId) {
-    if (!postId) return;
-
-    const container = document.getElementById(`universal-container-olha-${postId}`);
-    const csrfToken = obterCsrfTokenMarcacao();
-
-    try {
-        const resp = await fetch(`/postagem/${postId}/solicitar_marcacao`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
-            },
-            body: JSON.stringify({ postagem_id: Number(postId) || postId })
-        });
-
-        const dados = await resp.json().catch(() => null);
-        if (!resp.ok || !dados || dados.status === 'error' || dados.sucesso === false) {
-            alert((dados && (dados.message || dados.mensagem)) || 'Não foi possível enviar sua solicitação agora.');
-            return;
-        }
-
-        if (container) {
-            container.innerHTML = `
-                <button class="btn btn-sm btn-light rounded-pill px-3 fw-medium border text-muted" style="font-size: 0.75rem;" disabled>
-                    <i class="bi bi-hourglass-split text-warning me-1"></i> Aguardando aprovação...
-                </button>
-            `;
-        }
-    } catch (err) {
-        console.error('Erro ao solicitar marcação (Olha eu ali):', err);
-        alert('Não foi possível enviar sua solicitação agora.');
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && meta.content) return meta.content;
+        const input = document.querySelector('input[name="csrf_token"]');
+        return input ? input.value : '';
     }
-};
+
+    window.solicitarOlhaEuAliUniversal = async function(postId) {
+        if (!postId) return;
+
+        const container = document.getElementById(`universal-container-olha-${postId}`);
+        const csrfToken = obterCsrfTokenMarcacao();
+
+        try {
+            const resp = await fetch(`/postagem/${postId}/solicitar_marcacao`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+                },
+                body: JSON.stringify({ postagem_id: Number(postId) || postId })
+            });
+
+            const dados = await resp.json().catch(() => null);
+            if (!resp.ok || !dados || dados.status === 'error' || dados.sucesso === false) {
+                alert((dados && (dados.message || dados.mensagem)) || 'Não foi possível enviar sua solicitação agora.');
+                return;
+            }
+
+            if (container) {
+                container.innerHTML = `
+                    <button class="btn btn-sm btn-light rounded-pill px-3 fw-medium border text-muted" style="font-size: 0.75rem;" disabled>
+                        <i class="bi bi-hourglass-split text-warning me-1"></i> Aguardando aprovação...
+                    </button>
+                `;
+            }
+        } catch (err) {
+            console.error('Erro ao solicitar marcação (Olha eu ali):', err);
+            alert('Não foi possível enviar sua solicitação agora.');
+        }
+    };
+
+    window.ativarPlayerVideoCard = function(elPlaceholder) {
+        const box = elPlaceholder ? elPlaceholder.closest('.feedin-video-embed-box') : null;
+        if (!box) return;
+
+        const embedUrl = box.getAttribute('data-embed-url');
+        const plataforma = box.getAttribute('data-plataforma');
+        if (!embedUrl) return;
+
+        const iframe = document.createElement('iframe');
+        iframe.src = embedUrl;
+        iframe.loading = 'lazy';
+        iframe.allowFullscreen = true;
+        iframe.style.border = '0';
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+        iframe.setAttribute(
+            'allow',
+            'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture'
+        );
+
+        if (plataforma === 'tiktok') {
+            elPlaceholder.classList.remove('ratio-16x9');
+            elPlaceholder.style.minHeight = '480px';
+        }
+
+        elPlaceholder.innerHTML = '';
+        elPlaceholder.appendChild(iframe);
+    };
     </script>
 {% endif %}

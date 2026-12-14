@@ -19,7 +19,7 @@ self.addEventListener('fetch', (event) => {
 
     const url = new URL(event.request.url);
 
-    // 3. ✨ Ajuste pontual: Ignora rotas dinâmicas, painéis, dashboards e requisições do sistema operacional/desenvolvimento
+    // 3. Ignora rotas dinâmicas, painéis, dashboards e requisições do sistema operacional/desenvolvimento
     if (
         url.pathname.includes('/painel/') ||
         url.pathname.includes('/dashboard') ||
@@ -32,32 +32,45 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
         fetch(event.request)
             .then((response) => response)
-            .catch((err) => {
+            .catch(async (err) => {
                 // Se a requisição foi abortada pelo próprio navegador (ex: trocou de página/F5),
-                // não força uma resposta 503.
-                if (err.name === 'AbortError') {
-                    return Promise.reject(err);
+                // devolve uma resposta neutra sem lançar erro não capturado
+                if (err && err.name === 'AbortError') {
+                    return new Response('', {
+                        status: 499,
+                        statusText: 'Client Closed Request'
+                    });
                 }
 
                 // Tenta buscar do cache se a rede realmente falhou
-                return caches.match(event.request).then((cachedResponse) => {
-                    if (cachedResponse) {
-                        return cachedResponse;
-                    }
+                const cachedResponse = await caches.match(event.request);
+                if (cachedResponse) {
+                    return cachedResponse;
+                }
 
-                    // Se for uma navegação de página (HTML) e falhar totalmente,
-                    // é melhor deixar o navegador tratar do que injetar um 503 de texto puro
-                    if (event.request.mode === 'navigate') {
-                        console.warn('Falha na navegação para:', event.request.url);
-                        return Promise.reject(err);
+                // Se for uma navegação de página (HTML) e falhar totalmente,
+                // tenta fallback em cache ('/') ou retorna HTML 503 limpo (sem rejeitar a promise)
+                if (event.request.mode === 'navigate') {
+                    console.warn('Falha na navegação para:', event.request.url);
+                    const homeCached = await caches.match('/');
+                    if (homeCached) {
+                        return homeCached;
                     }
+                    return new Response(
+                        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Sem conexão</title></head><body style="font-family:sans-serif;padding:2rem;text-align:center;"><h3>Conexão indisponível no momento</h3><p>Verifique sua conexão ou tente recarregar a página em instantes.</p></body></html>',
+                        {
+                            status: 503,
+                            statusText: 'Service Unavailable',
+                            headers: { 'Content-Type': 'text/html; charset=utf-8' }
+                        }
+                    );
+                }
 
-                    console.log('Modo offline ou lentidão local detectada para:', event.request.url);
-                    return new Response('Conexão instável detectada.', {
-                        status: 503,
-                        statusText: 'Service Unavailable',
-                        headers: new Headers({ 'Content-Type': 'text/plain; charset=utf-8' })
-                    });
+                console.log('Modo offline ou lentidão local detectada para:', event.request.url);
+                return new Response('Conexão instável detectada.', {
+                    status: 503,
+                    statusText: 'Service Unavailable',
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
                 });
             })
     );

@@ -279,18 +279,49 @@
         </div>
     </div>
 
-    {# 4. CONTEÚDO TRIPARTITE (GRID CORRIGIDO) #}
+{# 4. CONTEÚDO TRIPARTITE (GRID CORRIGIDO) #}
+    {% set lista_interesses = user_alvo.interesses.all() if user_alvo.interesses is not none and user_alvo.interesses.all is defined else (user_alvo.interesses or []) %}
     <div class="container-fluid px-lg-5">
         <div class="row">
 
-            {# COLUNA ESQUERDA: INTERESSES #}
+            {# COLUNA ESQUERDA: INTERESSES (RETRÁTIL - DESKTOP) #}
             <div class="col-lg-3 d-none d-lg-block">
                 <div class="sticky-top" style="top: 25px; z-index: 20;">
-                    <h6 class="text-uppercase fw-bold text-muted small mb-3">Interesses</h6>
-                    <div class="d-flex flex-wrap gap-2">
-                        {% for interesse in user_alvo.interesses|sort(attribute='nome') %}
-                            <span class="badge rounded-pill px-3 py-2 shadow-sm border-0 bg-white text-primary">#{{ interesse.nome }}</span>
-                        {% endfor %}
+                    <div class="accordion shadow-sm rounded-4 overflow-hidden border-0" id="accordionPubInteresses">
+                        <div class="accordion-item border-0 rounded-4 bg-white overflow-hidden">
+                            <h2 class="accordion-header" id="headingPubInteresses">
+                                <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-3"
+                                        type="button"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#collapsePubInteresses"
+                                        aria-expanded="false"
+                                        aria-controls="collapsePubInteresses"
+                                        style="letter-spacing: 0.4px;">
+                                    <span class="d-flex align-items-center gap-2">
+                                        <span>Interesses</span>
+                                        {% if lista_interesses %}
+                                            <span class="badge bg-light text-primary border rounded-pill">{{ lista_interesses | length }}</span>
+                                        {% endif %}
+                                    </span>
+                                </button>
+                            </h2>
+                            <div id="collapsePubInteresses"
+                                 class="accordion-collapse collapse"
+                                 aria-labelledby="headingPubInteresses"
+                                 data-bs-parent="#accordionPubInteresses">
+                                <div class="accordion-body pt-1 px-3 pb-3">
+                                    {% if lista_interesses %}
+                                        <div class="d-flex flex-wrap gap-2">
+                                            {% for interesse in lista_interesses|sort(attribute='nome') %}
+                                                <span class="badge rounded-pill px-3 py-2 shadow-sm border bg-light text-primary">#{{ interesse.nome }}</span>
+                                            {% endfor %}
+                                        </div>
+                                    {% else %}
+                                        <p class="text-muted small mb-0">Nenhum interesse listado por enquanto.</p>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -343,6 +374,86 @@
                     </div>
                 </div>
             {% endif %}
+
+            {# SEÇÕES RETRÁTEIS NO TOPO PARA MOBILE / PWA (ANTES DAS MEMÓRIAS) #}
+            <div class="col-12 d-lg-none mb-3">
+                <div class="accordion shadow-sm rounded-4 overflow-hidden border-0" id="accordionPubMobileTop">
+
+                    <div class="accordion-item border-0 mb-2 rounded-4 bg-white overflow-hidden">
+                        <h2 class="accordion-header" id="headingPubInteressesMob">
+                            <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-3"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#collapsePubInteressesMob"
+                                    aria-expanded="false"
+                                    aria-controls="collapsePubInteressesMob"
+                                    style="letter-spacing: 0.4px;">
+                                <span class="d-flex align-items-center gap-2">
+                                    <span>Interesses</span>
+                                    {% if lista_interesses %}
+                                        <span class="badge bg-light text-primary border rounded-pill">{{ lista_interesses | length }}</span>
+                                    {% endif %}
+                                </span>
+                            </button>
+                        </h2>
+                        <div id="collapsePubInteressesMob"
+                             class="accordion-collapse collapse"
+                             aria-labelledby="headingPubInteressesMob"
+                             data-bs-parent="#accordionPubMobileTop">
+                            <div class="accordion-body pt-1 px-3 pb-3">
+                                {% if lista_interesses %}
+                                    <div class="d-flex flex-wrap gap-2">
+                                        {% for interesse in lista_interesses|sort(attribute='nome') %}
+                                            <span class="badge rounded-pill px-3 py-2 shadow-sm border bg-light text-primary">#{{ interesse.nome }}</span>
+                                        {% endfor %}
+                                    </div>
+                                {% else %}
+                                    <p class="text-muted small mb-0">Nenhum interesse listado por enquanto.</p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="accordion-item border-0 rounded-4 bg-white overflow-hidden">
+                        <h2 class="accordion-header" id="headingPubMapaMob">
+                            <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-3"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#collapsePubMapaMob"
+                                    aria-expanded="false"
+                                    aria-controls="collapsePubMapaMob"
+                                    style="letter-spacing: 0.4px;">
+                                <span class="d-flex align-items-center gap-2">
+                                    <span>Lugares no Mapa</span>
+                                    {% if locais_seguidos %}
+                                        <span class="badge bg-light text-dark border rounded-pill">{{ locais_seguidos | length }}</span>
+                                    {% endif %}
+                                </span>
+                            </button>
+                        </h2>
+                        <div id="collapsePubMapaMob"
+                             class="accordion-collapse collapse"
+                             aria-labelledby="headingPubMapaMob"
+                             data-bs-parent="#accordionPubMobileTop">
+                            <div class="accordion-body pt-1 px-3 pb-3">
+                                {% for local, total in locais_seguidos %}
+                                    <div class="card border shadow-2xs rounded-4 mb-2 bg-light">
+                                        <div class="card-body p-3">
+                                            <h6 class="fw-bold mb-0" style="font-size: 0.85rem;">{{ local.nome }}</h6>
+                                            <small class="text-muted"><i class="bi bi-people-fill"></i> {{ total }} seguindo</small>
+                                        </div>
+                                    </div>
+                                {% else %}
+                                    <div class="text-start p-3 bg-light rounded-4 opacity-75">
+                                        <small class="text-muted">Nenhum local listado por enquanto.</small>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
 
             <div class="col-lg-6 col-12">
                 <div class="d-flex justify-content-between align-items-center mb-4">
@@ -448,20 +559,46 @@
                         </div>
                     {% endif %}
 
-                    {# BLOCO DE LUGARES NO MAPA #}
-                    <h6 class="text-uppercase fw-bold text-muted small mb-3">Lugares no Mapa</h6>
-                    {% for local, total in locais_seguidos %}
-                        <div class="card border-0 shadow-sm rounded-4 mb-2">
-                            <div class="card-body p-3">
-                                <h6 class="fw-bold mb-0" style="font-size: 0.85rem;">{{ local.nome }}</h6>
-                                <small class="text-muted"><i class="bi bi-people-fill"></i> {{ total }} seguindo</small>
+                    {# BLOCO DE LUGARES NO MAPA (RETRÁTIL - DESKTOP) #}
+                    <div class="accordion shadow-sm rounded-4 overflow-hidden border-0" id="accordionPubMapa">
+                        <div class="accordion-item border-0 rounded-4 bg-white overflow-hidden">
+                            <h2 class="accordion-header" id="headingPubMapa">
+                                <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-3"
+                                        type="button"
+                                        data-bs-toggle="collapse"
+                                        data-bs-target="#collapsePubMapa"
+                                        aria-expanded="false"
+                                        aria-controls="collapsePubMapa"
+                                        style="letter-spacing: 0.4px;">
+                                    <span class="d-flex align-items-center gap-2">
+                                        <span>Lugares no Mapa</span>
+                                        {% if locais_seguidos %}
+                                            <span class="badge bg-light text-dark border rounded-pill">{{ locais_seguidos | length }}</span>
+                                        {% endif %}
+                                    </span>
+                                </button>
+                            </h2>
+                            <div id="collapsePubMapa"
+                                 class="accordion-collapse collapse"
+                                 aria-labelledby="headingPubMapa"
+                                 data-bs-parent="#accordionPubMapa">
+                                <div class="accordion-body pt-1 px-3 pb-3">
+                                    {% for local, total in locais_seguidos %}
+                                        <div class="card border shadow-2xs rounded-4 mb-2 bg-light">
+                                            <div class="card-body p-3">
+                                                <h6 class="fw-bold mb-0" style="font-size: 0.85rem;">{{ local.nome }}</h6>
+                                                <small class="text-muted"><i class="bi bi-people-fill"></i> {{ total }} seguindo</small>
+                                            </div>
+                                        </div>
+                                    {% else %}
+                                        <div class="text-start p-3 bg-light rounded-4 opacity-75">
+                                            <small class="text-muted">Nenhum local listado por enquanto.</small>
+                                        </div>
+                                    {% endfor %}
+                                </div>
                             </div>
                         </div>
-                    {% else %}
-                        <div class="text-start p-3 bg-white rounded-4 shadow-sm opacity-75">
-                            <small class="text-muted">Nenhum local listado por enquanto.</small>
-                        </div>
-                    {% endfor %}
+                    </div>
 
                 </div>
             </div>

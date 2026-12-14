@@ -5779,6 +5779,7 @@ def criar_postagem():
     # 1. Coleta Universal de Dados
     id_local = request.form.get('id_local')
     conteudo = request.form.get('conteudo', '').strip()
+    url_video = (request.form.get('url_video') or '').strip()
     tipo_postagem = request.form.get('tipo_postagem', 'comum')  # Ex: 'vinculo', 'obito', 'evento', 'nascimento'
 
     # Campos de Metadados (Memória Social)
@@ -5803,17 +5804,27 @@ def criar_postagem():
 
         conteudo = f"{texto_gerado}. {conteudo}" if conteudo else texto_gerado
 
+    # Se o usuário informou um link no campo dedicado de vídeo, garante que ele faça parte do conteúdo salvo
+    if url_video and url_video not in conteudo:
+        conteudo = f"{conteudo}\n{url_video}".strip() if conteudo else url_video
+
+    # Verifica se há link de vídeo externo suportado (YouTube / TikTok)
+    helper_video = globals().get('extrair_embed_video') or getattr(current_app.jinja_env.globals, 'get', lambda *_: None)('extrair_embed_video')
+    embed_video = helper_video(conteudo) if callable(helper_video) else None
+    tem_video = bool(embed_video)
+
     # 3. Validação de Regras de Negócio
     if not conteudo and not tem_arquivo:
-        flash("Sua memória precisa de um texto ou uma imagem!", "warning")
+        flash("Sua memória precisa de um texto, uma foto ou um link de vídeo (YouTube/TikTok)!", "warning")
         return redirect(url_retorno)
 
     imagem_obrigatoria = True
     if (local and not local.esta_ativo) or tipo_postagem in ['vinculo', 'obito']:
         imagem_obrigatoria = False
 
-    if imagem_obrigatoria and not tem_arquivo:
-        flash("Para este registro, uma fotografia é necessária!", "warning")
+    # Exige fotografia apenas quando não houver vídeo externo válido nem exceção do tipo/local
+    if imagem_obrigatoria and not tem_arquivo and not tem_video:
+        flash("Para este registro, envie uma foto ou informe um link válido do YouTube ou TikTok.", "warning")
         return redirect(url_retorno)
 
     # 4. Processamento de Imagem (Isolado na raiz static/uploads/posts)
@@ -6010,25 +6021,43 @@ def bloquear_usuarios_incompletos():
 def editar_post(post_id):
     from feedin.models import Postagem, UsuarioLocalEpoca
     post = Postagem.query.get_or_404(post_id)
+    url_retorno = request.referrer or '/'
 
     # 1. Defesa de Perímetro (Segurança)
     if post.id_usuario != current_user.id and current_user.nivel_acesso < 9999:
         flash("Ação não permitida.", "danger")
-        return redirect(request.referrer)
+        return redirect(url_retorno)
 
     # 🚨 TRAVA DO REPOST: Impede modificação de memórias propagadas
     if post.id_repost_original is not None:
         flash("Não é possível editar uma memória repostada.", "warning")
-        return redirect(request.referrer)
+        return redirect(url_retorno)
 
-    # 2. Captura dos Dados do Formulário (Texto, Época e Local)
+    # 2. Captura dos Dados do Formulário (Texto, Vídeo, Época e Local)
     novo_conteudo = request.form.get('conteudo', '').strip()
+    url_video = (request.form.get('url_video') or '').strip()
     raw_epoca = request.form.get('id_epoca')
     raw_local = request.form.get('id_local')
 
+    if url_video and url_video not in novo_conteudo:
+        novo_conteudo = f"{novo_conteudo}\n{url_video}".strip() if novo_conteudo else url_video
+
     if not novo_conteudo:
         flash("O conteúdo da história não pode ficar vazio.", "warning")
-        return redirect(request.referrer)
+        return redirect(url_retorno)
+
+    # Garante que um post sem foto original não perca seu único elemento visual (vídeo válido)
+    helper_video = globals().get('extrair_embed_video') or getattr(
+        current_app.jinja_env.globals, 'get', lambda *_: None
+    )('extrair_embed_video')
+    embed_novo = helper_video(novo_conteudo) if callable(helper_video) else None
+
+    if not post.imagem_url and not embed_novo:
+        flash(
+            "Como esta publicação não possui fotografia, mantenha ou informe um link válido de vídeo (YouTube ou TikTok).",
+            "warning"
+        )
+        return redirect(url_retorno)
 
     try:
         # Guardamos o rastro antigo antes de alterar o objeto
@@ -6054,7 +6083,8 @@ def editar_post(post_id):
         if mudou_local or mudou_epoca:
             post.id_local = novo_id_local
             print(
-                f"🔄 [Remapeamento] Post {post_id} alterado. Local: {id_local_antigo} -> {novo_id_local} | Época: {id_epoca_antiga} -> {nova_id_epoca}")
+                f"🔄 [Remapeamento] Post {post_id} alterado. Local: {id_local_antigo} -> {novo_id_local} | Época: {id_epoca_antiga} -> {nova_id_epoca}"
+            )
 
             # --- LIMPEZA: O usuário tinha um vínculo com o (LOCAL ANTIGO + ÉPOCA ANTIGA)? ---
             if id_local_antigo and id_epoca_antiga:
@@ -6074,7 +6104,8 @@ def editar_post(post_id):
                     if no_antigo:
                         database.session.delete(no_antigo)
                         print(
-                            f"🧹 [Grafo] Nó antigo desfeito: Usuário deixou de frequentar o Local {id_local_antigo} na Época {id_epoca_antiga}")
+                            f"🧹 [Grafo] Nó antigo desfeito: Usuário deixou de frequentar o Local {id_local_antigo} na Época {id_epoca_antiga}"
+                        )
 
             # --- INCREMENTO: Criar o novo vínculo no Grafo para a nova combinação ---
             if post.id_local and post.id_epoca:
@@ -6092,15 +6123,14 @@ def editar_post(post_id):
                     )
                     database.session.add(novo_no)
                     print(
-                        f"🌱 [Grafo] Novo nó adicionado: Usuário agora frequenta o Local {post.id_local} na Época {post.id_epoca}")
+                        f"🌱 [Grafo] Novo nó adicionado: Usuário agora frequenta o Local {post.id_local} na Época {post.id_epoca}"
+                    )
 
         # =================================================================
-        # PROCESSAMENTO DE IMAGEM
+        # PROCESSAMENTO DE IMAGEM (MANTIDO APENAS SE ENVIADO NO FORMULÁRIO)
         # =================================================================
-        # Na rota de criar_postagem ou editar_post:
         file = request.files.get('imagem_post')
-        if file and file.filename != '':
-            # Chamada unificada com modulo='posts' (ou omitindo o 3º parâmetro, pois 'posts' é o padrão)
+        if file and file.filename != '' and 'salvar_imagem_modulo' in globals():
             novo_nome_imagem = salvar_imagem_modulo(file, current_user.id, modulo='posts')
             if novo_nome_imagem:
                 post.imagem_url = novo_nome_imagem
@@ -6115,7 +6145,7 @@ def editar_post(post_id):
         traceback.print_exc()
         flash("Erro técnico ao processar a alteração da postagem.", "danger")
 
-    return redirect(request.referrer)
+    return redirect(url_retorno)
 
 
 def _coletar_ids_cadeia_repost(post_alvo, post_orig, autor_repost_id):
@@ -7795,3 +7825,56 @@ def admin_alternar_status_departamento(depto_id):
         flash(f"Erro ao alterar status do departamento: {e}", "danger")
 
     return redirect(url_for('admin_sistema'))
+
+import re
+from urllib.parse import urlparse, parse_qs
+
+
+def extrair_embed_video(texto: str):
+    if not texto:
+        return None
+
+    urls = re.findall(r'https?://[^\s<>"\']+', texto)
+    for raw_url in urls:
+        url_limpa = raw_url.rstrip('.,);!?]')
+        try:
+            parsed = urlparse(url_limpa)
+        except Exception:
+            continue
+
+        host = (parsed.netloc or '').lower().lstrip('www.')
+        path = parsed.path or ''
+
+        # 1. YouTube (watch, youtu.be, shorts, embed)
+        video_id = None
+        if host == 'youtu.be':
+            partes = [p for p in path.split('/') if p]
+            if partes:
+                video_id = partes[0]
+        elif host in ('youtube.com', 'm.youtube.com', 'music.youtube.com'):
+            if path == '/watch':
+                video_id = parse_qs(parsed.query).get('v', [None])[0]
+            elif path.startswith('/shorts/') or path.startswith('/embed/'):
+                partes = [p for p in path.split('/') if p]
+                if len(partes) >= 2:
+                    video_id = partes[1]
+
+        if video_id and re.fullmatch(r'[A-Za-z0-9_-]{6,20}', video_id):
+            return {
+                'plataforma': 'youtube',
+                'embed_url': f'https://www.youtube-nocookie.com/embed/{video_id}',
+                'url_original': url_limpa,
+            }
+
+        # 2. TikTok (links com /video/<id>)
+        if host in ('tiktok.com', 'm.tiktok.com'):
+            match = re.search(r'/video/(\d+)', path)
+            if match:
+                tt_id = match.group(1)
+                return {
+                    'plataforma': 'tiktok',
+                    'embed_url': f'https://www.tiktok.com/embed/v2/{tt_id}',
+                    'url_original': url_limpa,
+                }
+
+    return None

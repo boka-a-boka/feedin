@@ -117,11 +117,12 @@
                 </div>
 
                 <div id="feedback-container" class="mt-3 d-none" style="background: rgba(255,255,255,0.1); padding: 15px; border-radius: 15px; backdrop-filter: blur(10px);">
+                    <input type="hidden" id="input-nota-selecionada" value="5">
                     <p class="small text-white mb-2 fw-bold">Conte-nos mais sobre sua experiência:</p>
                     <textarea id="feedback-texto" class="form-control form-control-sm mb-2" rows="2" placeholder="O que faz este lugar ser especial?"></textarea>
                     <div class="d-flex justify-content-end gap-2">
                         <button type="button" onclick="cancelarAvaliacao()" class="btn btn-sm btn-outline-light">Cancelar</button>
-                        <button type="button" onclick="enviarAvaliacaoCompleta()" class="btn btn-sm btn-warning fw-bold">Salvar Memória</button>
+                        <button type="button" onclick="enviarAvaliacaoCompleta({{ local.id }})" class="btn btn-sm btn-warning fw-bold">Salvar Memória</button>
                     </div>
                 </div>
 
@@ -169,11 +170,13 @@
                     {% endif %}
 
                     {# ✏️ 3. EDITAR LOCAL #}
-                    <a href="{{ url_for('editar_local', local_id=local.id) }}"
-                       class="btn btn-outline-light btn-lg rounded-pill px-3 shadow-sm"
-                       title="Editar Informações do Local">
-                        <i class="bi bi-pencil-square"></i>
-                    </a>
+                    {% if current_user.is_authenticated and local.id_indicador and (current_user.id | int) == (local.id_indicador | int) %}
+                        <a href="{{ url_for('editar_local', local_id=local.id) }}"
+                           class="btn btn-outline-light btn-lg rounded-pill px-3 shadow-sm"
+                           title="Editar Informações do Local">
+                            <i class="bi bi-pencil-square"></i>
+                        </a>
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -181,11 +184,67 @@
 </section>
 
 {# CONTEÚDO PRINCIPAL #}
+{% set lista_frequentadores = local.atividades.all() if local.atividades is not none and local.atividades.all is defined else (local.atividades or []) %}
 <div class="container mt-4">
-    <div class="row">
+    <div class="row g-4">
+
+        {# 📱 BLOCO MOBILE / PWA: QUEM FREQUENTA NO TOPO, ANTES DAS HISTÓRIAS #}
+        <div class="col-12 d-lg-none">
+            <div class="accordion shadow-sm rounded-4 overflow-hidden border-0" id="accordionLocFrequentadoresMob">
+                <div class="accordion-item border-0 rounded-4 bg-white overflow-hidden">
+                    <h2 class="accordion-header" id="headingLocFrequentadoresMob">
+                        <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-4"
+                                type="button"
+                                data-bs-toggle="collapse"
+                                data-bs-target="#collapseLocFrequentadoresMob"
+                                aria-expanded="false"
+                                aria-controls="collapseLocFrequentadoresMob"
+                                style="letter-spacing: 0.4px;">
+                            <span class="d-flex align-items-center gap-2">
+                                <span>Quem frequenta</span>
+                                {% if lista_frequentadores %}
+                                    <span class="badge bg-light text-dark border rounded-pill">{{ lista_frequentadores | length }}</span>
+                                {% endif %}
+                            </span>
+                        </button>
+                    </h2>
+                    <div id="collapseLocFrequentadoresMob"
+                         class="accordion-collapse collapse"
+                         aria-labelledby="headingLocFrequentadoresMob"
+                         data-bs-parent="#accordionLocFrequentadoresMob">
+                        <div class="accordion-body pt-1 px-4 pb-3">
+                            {% for atividade in lista_frequentadores|sort(attribute='criador.perfil.nome_completo', case_sensitive=False) %}
+                                <div class="row align-items-center mb-3 {% if loop.last %}mb-0{% endif %}">
+                                    <div class="col-auto pe-0">
+                                        <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}">
+                                            <img src="{{ url_for('servir_foto_perfil', usuario_id=atividade.id_criador) }}"
+                                                 class="rounded-circle border"
+                                                 width="45" height="45"
+                                                 style="object-fit: cover;">
+                                        </a>
+                                    </div>
+                                    <div class="col ps-3">
+                                        <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}" class="text-decoration-none">
+                                            <h6 class="mb-0 small fw-bold text-truncate text-dark">
+                                                {{ atividade.criador.perfil.nome_completo if atividade.criador and atividade.criador.perfil else atividade.criador.username }}
+                                            </h6>
+                                            <p class="mb-0 small" style="color: {{ local.cor_primaria if local.cor_primaria else '#0d6efd' }};">@{{ atividade.criador.username }}</p>
+                                        </a>
+                                        <small class="text-muted" style="font-size: 0.6rem;">Desde {{ atividade.data_criacao.strftime('%m/%y') }}</small>
+                                    </div>
+                                </div>
+                            {% else %}
+                                <p class="text-muted small mb-0">Nenhum frequentador registrado ainda.</p>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <div class="col-lg-8">
 
-{# 💬 RELATO SORTEADO DO ESTABELECIMENTO #}
+            {# 💬 RELATO SORTEADO DO ESTABELECIMENTO #}
             <div class="card border-0 shadow-sm rounded-4 p-4 mb-4 bg-white">
                 <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-2">
                     <h5 class="fw-bold mb-0 text-secondary" style="font-size: 1.1rem;">
@@ -272,35 +331,62 @@
             {% endfor %}
         </div>
 
-        <div class="col-lg-4">
+        {# 💻 COLUNA DIREITA DESKTOP: QUEM FREQUENTA #}
+        <div class="col-lg-4 d-none d-lg-block">
             <div class="sticky-top" style="top: 20px;">
-                <div class="card border-0 shadow-sm rounded-4 p-4">
-                    <h6 class="text-uppercase fw-bold text-muted small mb-4">Quem frequenta</h6>
-
-                    {% for atividade in local.atividades|sort(attribute='criador.perfil.nome_completo', case_sensitive=False) %}
-                        <div class="row align-items-center mb-3">
-                            <div class="col-auto pe-0">
-                                <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}">
-                                    <img src="{{ url_for('servir_foto_perfil', usuario_id=atividade.id_criador) }}"
-                                         class="rounded-circle border"
-                                         width="45" height="45"
-                                         style="object-fit: cover;">
-                                </a>
-                            </div>
-                            <div class="col ps-3">
-                                <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}" class="text-decoration-none">
-                                    <h6 class="mb-0 small fw-bold text-truncate text-dark">
-                                        {{ atividade.criador.perfil.nome_completo if atividade.criador and atividade.criador.perfil else atividade.criador.username }}
-                                    </h6>
-                                    <p class="mb-0 small" style="color: {{ local.cor_primaria if local.cor_primaria else '#0d6efd' }};">@{{ atividade.criador.username }}</p>
-                                </a>
-                                <small class="text-muted" style="font-size: 0.6rem;">Desde {{ atividade.data_criacao.strftime('%m/%y') }}</small>
+                <div class="accordion shadow-sm rounded-4 overflow-hidden border-0" id="accordionLocFrequentadores">
+                    <div class="accordion-item border-0 rounded-4 bg-white overflow-hidden">
+                        <h2 class="accordion-header" id="headingLocFrequentadores">
+                            <button class="accordion-button collapsed fw-bold text-uppercase small text-muted bg-white shadow-none py-3 px-4"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#collapseLocFrequentadores"
+                                    aria-expanded="false"
+                                    aria-controls="collapseLocFrequentadores"
+                                    style="letter-spacing: 0.4px;">
+                                <span class="d-flex align-items-center gap-2">
+                                    <span>Quem frequenta</span>
+                                    {% if lista_frequentadores %}
+                                        <span class="badge bg-light text-dark border rounded-pill">{{ lista_frequentadores | length }}</span>
+                                    {% endif %}
+                                </span>
+                            </button>
+                        </h2>
+                        <div id="collapseLocFrequentadores"
+                             class="accordion-collapse collapse"
+                             aria-labelledby="headingLocFrequentadores"
+                             data-bs-parent="#accordionLocFrequentadores">
+                            <div class="accordion-body pt-1 px-4 pb-3">
+                                {% for atividade in lista_frequentadores|sort(attribute='criador.perfil.nome_completo', case_sensitive=False) %}
+                                    <div class="row align-items-center mb-3 {% if loop.last %}mb-0{% endif %}">
+                                        <div class="col-auto pe-0">
+                                            <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}">
+                                                <img src="{{ url_for('servir_foto_perfil', usuario_id=atividade.id_criador) }}"
+                                                     class="rounded-circle border"
+                                                     width="45" height="45"
+                                                     style="object-fit: cover;">
+                                            </a>
+                                        </div>
+                                        <div class="col ps-3">
+                                            <a href="{{ url_for('ver_perfil', usuario_id=atividade.id_criador) }}" class="text-decoration-none">
+                                                <h6 class="mb-0 small fw-bold text-truncate text-dark">
+                                                    {{ atividade.criador.perfil.nome_completo if atividade.criador and atividade.criador.perfil else atividade.criador.username }}
+                                                </h6>
+                                                <p class="mb-0 small" style="color: {{ local.cor_primaria if local.cor_primaria else '#0d6efd' }};">@{{ atividade.criador.username }}</p>
+                                            </a>
+                                            <small class="text-muted" style="font-size: 0.6rem;">Desde {{ atividade.data_criacao.strftime('%m/%y') }}</small>
+                                        </div>
+                                    </div>
+                                {% else %}
+                                    <p class="text-muted small mb-0">Nenhum frequentador registrado ainda.</p>
+                                {% endfor %}
                             </div>
                         </div>
-                    {% endfor %}
+                    </div>
                 </div>
             </div>
         </div>
+
     </div>
 </div>
 
@@ -534,9 +620,31 @@
                         </select>
                     </div>
 
-                    <div class="mb-2">
+                    <div class="mb-3">
                         <label for="inputImagemPost" class="form-label small text-muted fw-bold">Substituir Imagem Ilustrativa (Opcional):</label>
                         <input type="file" class="form-control rounded-3" id="inputImagemPost" name="imagem_post" accept="image/*">
+                    </div>
+
+                    <div class="mb-2">
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary rounded-pill"
+                                onclick="toggleCampoVideoEdicaoPost()">
+                            <i class="bi bi-camera-video me-1"></i> Link de vídeo (YouTube ou TikTok)
+                        </button>
+
+                        <div id="bloco-campo-video-edicao" class="mt-2 d-none p-3 rounded-3 bg-light border">
+                            <label for="inputUrlVideoEdicaoPost" class="form-label small fw-bold mb-1">
+                                Link do vídeo (YouTube ou TikTok)
+                            </label>
+                            <input type="url"
+                                   class="form-control form-control-sm"
+                                   id="inputUrlVideoEdicaoPost"
+                                   name="url_video"
+                                   placeholder="Ex.: https://youtu.be/... ou https://www.tiktok.com/@usuario/video/...">
+                            <small class="text-muted d-block mt-1">
+                                Reprodução externa sem ocupar disco no servidor. Mantém vídeos horizontais e verticais (Shorts/TikTok) ajustados.
+                            </small>
+                        </div>
                     </div>
 
                 </div>
@@ -1025,6 +1133,87 @@ function getCsrfTokenLocal() {
         }
     });
 
+function cancelarAvaliacao() {
+    const feedbackContainer = document.getElementById('feedback-container');
+    if (feedbackContainer) feedbackContainer.classList.add('d-none');
+}
+
+async function enviarAvaliacaoCompleta(localId) {
+    const inputNota = document.getElementById('input-nota-selecionada');
+    const feedbackEl = document.getElementById('feedback-texto');
+    const nota = parseInt(inputNota?.value || '5', 10);
+    const feedback = (feedbackEl?.value || '').trim();
+
+    if (!feedback || feedback.length < 5) {
+        alert('Conte-nos um pouco sobre sua experiência (mínimo de 5 caracteres)!');
+        if (feedbackEl) feedbackEl.focus();
+        return;
+    }
+
+    const csrfToken = obterCsrfToken();
+
+    try {
+        const resp = await fetch(`/local/avaliar/${localId}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+            },
+            body: JSON.stringify({
+                nota: nota,
+                feedback: feedback
+            })
+        });
+
+        const dados = await resp.json().catch(() => null);
+
+        if (resp.ok && dados && dados.sucesso) {
+            if (dados.mensagem) alert(dados.mensagem);
+            window.location.reload();
+        } else {
+            alert((dados && dados.mensagem) || 'Não foi possível salvar a avaliação.');
+        }
+    } catch (err) {
+        console.error('Erro ao enviar avaliação do local:', err);
+        alert('Erro de comunicação com o servidor.');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    const ratingContainer = document.getElementById('rating-container');
+    const estrelas = ratingContainer ? ratingContainer.querySelectorAll('i') : [];
+    const feedbackContainer = document.getElementById('feedback-container');
+    const inputNota = document.getElementById('input-nota-selecionada');
+    const podeAvaliar = ratingContainer ? ratingContainer.getAttribute('data-pode-avaliar') === 'true' : false;
+
+    estrelas.forEach((estrela, index) => {
+        estrela.addEventListener('click', function () {
+            if (!podeAvaliar) {
+                alert('Você precisa seguir o local para avaliar.');
+                return;
+            }
+
+            const valorNota = parseInt(this.getAttribute('data-value') || (index + 1), 10);
+            if (inputNota) inputNota.value = valorNota;
+
+            estrelas.forEach((s, i) => {
+                s.classList.remove('fas', 'far', 'fa-star-half-alt');
+                s.classList.add(i <= index ? 'fas' : 'far', 'fa-star');
+            });
+
+            if (feedbackContainer) feedbackContainer.classList.remove('d-none');
+        });
+    });
+});
+function toggleCampoVideoEdicaoPost() {
+    const bloco = document.getElementById('bloco-campo-video-edicao');
+    const input = document.getElementById('inputUrlVideoEdicaoPost');
+    if (!bloco) return;
+    bloco.classList.toggle('d-none');
+    if (!bloco.classList.contains('d-none') && input) {
+        input.focus();
+    }
+}
 </script>
 
 {% endblock %}

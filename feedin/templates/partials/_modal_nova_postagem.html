@@ -11,7 +11,7 @@
 
                 <div class="modal-body">
                     <!-- Upload de Imagem Compactado para Mobile -->
-                    <div class="mb-3 text-center">
+                    <div class="mb-2 text-center">
                         <div class="upload-placeholder border rounded-4 p-2 bg-light shadow-sm"
                              onclick="document.getElementById('imagem').click();"
                              style="cursor: pointer; border-style: dashed !important; border-color: #dee2e6 !important; min-height: 120px; display: flex; align-items: center; justify-content: center;">
@@ -26,10 +26,33 @@
                             <div id="placeholderContent">
                                 <i class="bi bi-camera-fill display-6 text-secondary"></i>
                                 <p class="mt-1 mb-0 small fw-bold text-muted">Qual a sua memória?</p>
-                                <small class="text-muted" style="font-size: 0.75rem;">Clique para anexar foto (Opcional)</small>
+                                <small class="text-muted" style="font-size: 0.75rem;">Clique para anexar foto (Opcional se houver vídeo)</small>
                             </div>
 
                             <input type="file" name="imagem" id="imagem" class="d-none" accept="image/*" onchange="previewImagem(this)">
+                        </div>
+                    </div>
+
+                    <!-- Campo Explícito de Vídeo Externo (YouTube / TikTok) -->
+                    <div class="mb-3">
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary rounded-pill"
+                                onclick="toggleCampoVideoNovaPostagem()">
+                            <i class="bi bi-camera-video me-1"></i> Adicionar vídeo (YouTube ou TikTok)
+                        </button>
+
+                        <div id="bloco-campo-video-nova" class="mt-2 d-none p-3 rounded-3 bg-light border">
+                            <label for="inputUrlVideoNovaPostagem" class="form-label small fw-bold mb-1">
+                                Link do vídeo (YouTube ou TikTok)
+                            </label>
+                            <input type="url"
+                                   class="form-control form-control-sm"
+                                   id="inputUrlVideoNovaPostagem"
+                                   name="url_video"
+                                   placeholder="Ex.: https://youtu.be/... ou https://www.tiktok.com/@usuario/video/...">
+                            <small class="text-muted d-block mt-1">
+                                Reprodução externa via link, sem ocupar disco no servidor. Vídeos horizontais (16:9) e verticais como Shorts/TikTok (9:16) se ajustam ao quadro.
+                            </small>
                         </div>
                     </div>
 
@@ -124,6 +147,18 @@
 </div>
 
 <script>
+// 0. Alterna campo explícito de vídeo (YouTube / TikTok)
+function toggleCampoVideoNovaPostagem() {
+    const bloco = document.getElementById('bloco-campo-video-nova');
+    const input = document.getElementById('inputUrlVideoNovaPostagem');
+    if (!bloco) return;
+
+    bloco.classList.toggle('d-none');
+    if (!bloco.classList.contains('d-none') && input) {
+        input.focus();
+    }
+}
+
 // 1. Preview de Imagens
 function previewImagem(input) {
     const container = document.getElementById('previewContainer');
@@ -162,12 +197,10 @@ function alternarDitadoVoz() {
     }
 
     if (gravandoVoz) {
-        // Para a gravação
         if (rVozInstancia) rVozInstancia.stop();
         return;
     }
 
-    // Inicializa o motor de voz do aparelho móvel
     rVozInstancia = new ReconhecimentoDeVoz();
     rVozInstancia.lang = 'pt-BR';
     rVozInstancia.continuous = true;
@@ -191,7 +224,6 @@ function alternarDitadoVoz() {
     rVozInstancia.onresult = function(event) {
         const resultadoTexto = event.results[event.results.length - 1][0].transcript;
 
-        // Injeta o texto ditado exatamente onde o cursor móvel estiver posicionado
         const start = txtArea.selectionStart;
         const end = txtArea.selectionEnd;
         const textoOriginal = txtArea.value;
@@ -347,6 +379,9 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('previewContainer').classList.add('d-none');
         document.getElementById('placeholderContent').classList.remove('d-none');
 
+        const blocoVideo = document.getElementById('bloco-campo-video-nova');
+        if (blocoVideo) blocoVideo.classList.add('d-none');
+
         modalEl.querySelector('form').reset();
     });
 
@@ -377,5 +412,4 @@ function adicionarBadge(id, nome, containerId, setObj, inputHiddenId, extraClass
     container.appendChild(badge);
     document.getElementById(inputHiddenId).value = Array.from(setObj).join(',');
 }
-
 </script>
