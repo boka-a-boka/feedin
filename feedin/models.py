@@ -2,11 +2,11 @@ import re
 from datetime import datetime, timezone, timedelta
 from flask_login import UserMixin
 from zoneinfo import ZoneInfo
-from sqlalchemy.orm import foreign
+from sqlalchemy.orm import remote, foreign
 # 💡 IMPORTANTE: Remova o 'login_manager' daqui de cima se ele for inicializado no __init__.py.
 # Deixamos apenas o UserMixin que é uma classe pura.
 import hashlib, uuid
-from sqlalchemy import func
+from sqlalchemy import func, and_
 
 # 🔥 QUEBRA DE VÍNCULO CIRCULAR: Importando de forma que o Python entenda o escopo
 from . import database
@@ -950,6 +950,16 @@ class Postagem(database.Model):
             return PostagemInteracao.query.filter_by(id_postagem=self.id, id_usuario=user_id,
                                                      tipo=tipo_procurado).first() is not None
 
+    @property
+    def comentarios_arvore_raiz(self):
+        with database.session.no_autoflush:
+            from feedin.models import PostagemComentario
+            return (
+                PostagemComentario.query
+                .filter_by(id_postagem=self.id, id_comentario_pai=None, ativo=True)
+                .order_by(PostagemComentario.data_comentario.asc())
+                .all()
+            )
 
 class PostagemInteracao(database.Model):
     __tablename__ = 'postagem_interacoes'
@@ -974,46 +984,47 @@ class PostagemComentario(database.Model):
     id = database.Column(database.Integer, primary_key=True)
     id_postagem = database.Column(database.Integer, database.ForeignKey('postagens.id'), nullable=False)
     id_usuario = database.Column(database.Integer, database.ForeignKey('usuario.id'), nullable=False)
+    id_comentario_pai = database.Column(database.Integer, database.ForeignKey('postagem_comentarios.id'), nullable=True)
     texto = database.Column(database.String(500), nullable=False)
     data_comentario = database.Column(database.DateTime, default=lambda: datetime.now(timezone.utc))
     ativo = database.Column(database.Boolean, default=True)
     id_repost_original = database.Column(database.Integer, database.ForeignKey('postagens.id'), nullable=True)
 
-    # =================================================================
-    # RELACIONAMENTOS CORRIGIDOS E SEGUROS
-    # =================================================================
-
-    # 1. Postagem atual onde o comentário foi inserido
     postagem_atual = database.relationship(
         'Postagem',
         foreign_keys=[id_postagem],
         backref=database.backref('comentarios_no_card', lazy='dynamic')
     )
 
-    # 2. Vínculo do comentário com a postagem raiz (usando a FK existente id_repost_original)
     post_original = database.relationship(
         'Postagem',
         foreign_keys=[id_repost_original],
         backref=database.backref('comentarios_da_raiz_origem', lazy='dynamic')
     )
 
-    # ==============================================================================
-    # 🛡️ CORREÇÃO DEFINITIVA DO AUTO-RELACIONAMENTO (respostas)
-    # ==============================================================================
-    # Ajustamos o 'overlaps' com os nomes exatos apontados pelo log do Gunicorn.
-    # Isso remove a ambiguidade de escrita/leitura concorrente na coluna 'id_repost_original'
-    # e estabiliza o configure_mappers() do SQLAlchemy, eliminando o gargalo de CPU.
     respostas = database.relationship(
         'PostagemComentario',
-        primaryjoin="PostagemComentario.id == foreign(PostagemComentario.id_repost_original)",
+        primaryjoin=lambda: and_(
+            PostagemComentario.id == remote(foreign(PostagemComentario.id_comentario_pai)),
+            PostagemComentario.ativo.is_(True)
+        ),
+        order_by="PostagemComentario.data_comentario.asc()",
         lazy='select',
-        overlaps="comentarios_da_raiz_origem,post_original"  # 👈 Ajustado com os culpados reais do log
+        overlaps="comentario_pai"
+    )
+
+    comentario_pai = database.relationship(
+        'PostagemComentario',
+        remote_side=[id],
+        foreign_keys=[id_comentario_pai],
+        uselist=False,
+        overlaps="respostas"
     )
 
     @property
     def usuario(self):
         try:
-            return database.session.query(Usuario).get(self.id_usuario)
+            return database.session.get(Usuario, self.id_usuario)
         except Exception:
             return None
 

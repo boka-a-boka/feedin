@@ -7,10 +7,13 @@
         {% set ja_curtiu = post_obj.usuario_ja_curtiu(user_id) %}
         {% set ja_rejeitou = post_obj.usuario_ja_deu_nao_curti(user_id) %}
 
+        {# Redireciona contagem de comentários para a raiz quando for repost #}
+        {% set post_alvo_contagem = post_obj.post_original if (post_obj.id_repost_original is defined and post_obj.id_repost_original and post_obj.post_original) else post_obj %}
+
         {# Identifica se existem interações globais para ativar as cores de fundo #}
         {% set tem_curtidas = post_obj.total_curtidas > 0 %}
         {% set tem_nao_curtidas = post_obj.total_nao_curtidas > 0 %}
-        {% set tem_comentarios = post_obj.total_comentarios > 0 %}
+        {% set tem_comentarios = post_alvo_contagem.total_comentarios > 0 %}
 
         {# 🔄 1º LUGAR DA FILA: BOTÃO REPOSTAR (Apenas para visitantes) #}
         {% if atividade.id_usuario != user_id and post_obj.id_usuario != user_id %}
@@ -47,7 +50,7 @@
               onclick="abrirComentarios('{{ post_obj.id }}')"
               style="transition: all 0.2s ease; {% if not tem_comentarios %}background-color: transparent;{% endif %}">
             <i class="bi bi-chat-left-text-fill me-1" style="transition: transform 0.2s;"></i>
-            <small id="contagem-comentarios-{{ post_obj.id }}" class="fw-bold">{{ post_obj.total_comentarios }}</small>
+            <small id="contagem-comentarios-{{ post_obj.id }}" class="fw-bold">{{ post_alvo_contagem.total_comentarios }}</small>
         </span>
     </div>
 

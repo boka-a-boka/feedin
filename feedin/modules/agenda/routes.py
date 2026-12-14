@@ -11449,6 +11449,8 @@ def minhas_ausencias(empresa_id):
     empresa = EseEmpresa.query.get_or_404(empresa_id)
     usuario_uuid = str(getattr(current_user, 'id', getattr(current_user, 'uuid', ''))).strip().lower()
 
+    from feedin.modules.empresa.sub_rotas.horarios_e_regras import processar_gravacao_excecao
+
     contrato = ColaboradorContrato.query.filter(
         ColaboradorContrato.id_local == empresa_id,
         ColaboradorContrato.id_cadastro_cliente == usuario_uuid,

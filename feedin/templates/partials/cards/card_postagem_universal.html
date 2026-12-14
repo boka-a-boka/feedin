@@ -194,7 +194,7 @@
                     </div>
                 {% endif %}
 
-                <div class="content-wrapper clearfix">
+<div class="content-wrapper clearfix">
                     {# IMAGEM ÚNICA #}
                     {% if not eh_sistema %}
                         {% if eh_repost and post_obj.post_original.imagem_url %}
@@ -230,7 +230,7 @@
                     <div style="clear: both;"></div>
 
                     {# 👥 QUEM APARECE NA PUBLICAÇÃO #}
-                    {% set post_referencia_marcacao = post_obj.post_original if eh_repost else post_obj %}
+                    {% set post_referencia_marcacao = post_obj %}
                     {% if post_referencia_marcacao and post_referencia_marcacao.todas_as_marcacoes %}
                         {% set aprovados = post_referencia_marcacao.todas_as_marcacoes | selectattr("status", "equalto", "aceito") | list %}
                         {% if aprovados | length > 0 %}
@@ -274,6 +274,101 @@
                         </div>
                     {% endif %}
                 </div>
+
+                {# ======================================================================= #}
+                {# 🌳 ÁRVORE DE COMENTÁRIOS EM GALHOS (SEPARADA ABAIXO DA PUBLICAÇÃO)      #}
+                {# ======================================================================= #}
+                {% if not eh_sistema and not eh_comentario and post_obj %}
+                    {% macro render_galho_comentario(comentario, post_alvo_id, post_dono_id, profundidade=0) %}
+                        {% set recuo_px = profundidade * 16 if profundidade <= 5 else 80 %}
+                        <div class="comentario-no {{ 'ps-3 border-start border-2 border-primary-subtle mt-2' if profundidade > 0 else 'mt-2 pt-2 border-top border-light-subtle' }}"
+                             style="{% if profundidade > 0 %}margin-left: {{ recuo_px }}px;{% endif %}"
+                             id="comentario-{{ comentario.id }}">
+                            <div class="d-flex align-items-start gap-2">
+                                <img src="{{ url_for('servir_foto_perfil', usuario_id=comentario.id_usuario) }}"
+                                     class="rounded-circle border flex-shrink-0 mt-1"
+                                     width="26" height="26"
+                                     style="object-fit: cover;"
+                                     onerror="this.src='/static/fotos_perfil/default.jpg'">
+
+                                <div class="flex-grow-1 bg-light bg-opacity-75 rounded-3 px-3 py-2 border border-light-subtle" style="font-size: 0.83rem;">
+                                    <div class="d-flex justify-content-between align-items-center gap-2">
+                                        <div>
+                                            <a href="{{ url_for('ver_perfil', usuario_id=comentario.id_usuario) }}" class="fw-bold text-dark text-decoration-none">
+                                                @{{ comentario.usuario.username if comentario.usuario else 'Usuário' }}
+                                            </a>
+                                            <span class="text-muted ms-1" style="font-size: 0.7rem;">
+                                                {{ comentario.data_comentario.strftime('%d/%m/%Y %H:%M') if comentario.data_comentario else '' }}
+                                            </span>
+                                        </div>
+
+                                        {% if current_user.is_authenticated and (comentario.id_usuario == current_user.id or post_dono_id == current_user.id) %}
+                                            <button type="button"
+                                                    class="btn btn-link p-0 text-muted border-0"
+                                                    style="font-size: 0.72rem;"
+                                                    title="Remover comentário"
+                                                    onclick="excluirComentarioItem('{{ comentario.id }}')">
+                                                <i class="bi bi-x-lg"></i>
+                                            </button>
+                                        {% endif %}
+                                    </div>
+
+                                    <div class="text-dark mt-1" style="white-space: pre-wrap; line-height: 1.38;">{{ comentario.texto | formatar_postagem | safe }}</div>
+
+                                    {% if current_user.is_authenticated %}
+                                        <div class="mt-1">
+                                            <button type="button"
+                                                    class="btn btn-link p-0 text-primary fw-semibold text-decoration-none"
+                                                    style="font-size: 0.73rem;"
+                                                    data-usuario="{{ comentario.usuario.username if comentario.usuario else 'Usuário' }}"
+                                                    onclick="abrirComentarios('{{ post_alvo_id }}', '{{ comentario.id }}', this.getAttribute('data-usuario'))">
+                                                <i class="bi bi-reply-fill me-1"></i>Responder
+                                            </button>
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            </div>
+
+                            {# Galhos filhos recursivos (comentários dos comentários) #}
+                            {% if comentario.respostas %}
+                                <div class="galhos-filhos">
+                                    {% for resposta in comentario.respostas %}
+                                        {% if resposta.ativo %}
+                                            {{ render_galho_comentario(resposta, post_alvo_id, post_dono_id, profundidade + 1) }}
+                                        {% endif %}
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% endmacro %}
+
+                    {% set post_comentarios_fonte = post_obj.post_original if (eh_repost and post_obj.post_original) else post_obj %}
+                    {% set comentarios_raiz = post_comentarios_fonte.comentarios_arvore_raiz if post_comentarios_fonte else [] %}
+
+                    <div class="mt-3 pt-2 border-top border-secondary-subtle" id="bloco-comentarios-{{ post_obj.id }}">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <small class="fw-bold text-secondary text-uppercase" style="font-size: 0.72rem; letter-spacing: 0.4px;">
+                                <i class="bi bi-chat-dots-fill text-primary me-1"></i>Comentários ({{ post_comentarios_fonte.total_comentarios if post_comentarios_fonte else 0 }})
+                            </small>
+                            {% if current_user.is_authenticated %}
+                                <button type="button"
+                                        class="btn btn-link p-0 text-primary fw-bold text-decoration-none"
+                                        style="font-size: 0.75rem;"
+                                        onclick="abrirComentarios('{{ post_obj.id }}', null, null)">
+                                    <i class="bi bi-plus-circle me-1"></i>Comentar
+                                </button>
+                            {% endif %}
+                        </div>
+
+                        {% if comentarios_raiz %}
+                            {% for c_raiz in comentarios_raiz %}
+                                {{ render_galho_comentario(c_raiz, post_obj.id, post_comentarios_fonte.id_usuario, 0) }}
+                            {% endfor %}
+                        {% else %}
+                            <small class="text-muted d-block py-1" style="font-size: 0.76rem;">Seja o primeiro a comentar esta memória.</small>
+                        {% endif %}
+                    </div>
+                {% endif %}
 
                 {# --- BARRA DE GERENCIAMENTO HORIZONTAL DIRETA (SEM DROPDOWN) --- #}
                 {% if current_user.is_authenticated and (atividade.id_usuario == current_user.id or post_obj.id_usuario == current_user.id) %}

@@ -495,27 +495,6 @@
         </button>
     {% endif %}
 
-    <div class="modal fade" id="modalComentario" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow-lg" style="border-radius: 20px;">
-                <div class="modal-header border-0">
-                    <h5 class="modal-title fw-bold text-primary">Eternizar Resposta</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    <input type="hidden" id="modalPostId">
-                    <textarea id="textoComentario" class="form-control border-0 bg-light"
-                              rows="7" placeholder="Escreva aqui..."
-                              style="border-radius: 15px; resize: none;"></textarea>
-                </div>
-                <div class="modal-footer border-0">
-                    <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="button" class="btn btn-primary rounded-pill px-4" onclick="enviarComentarioModal()">Enviar</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     {# 🔒 MODAL DE EDIÇÃO (CORRIGIDO: SEM SUBSTITUIÇÃO DE IMAGEM) #}
         <div class="modal fade {% if user_alvo.is_pioneiro %}pioneiro-theme pioneiro-modal-wrapper{% endif %}" id="modalEditarPost" tabindex="-1" aria-labelledby="modalEditarPostLabel" aria-hidden="true">
             <div class="modal-dialog modal-dialog-centered">
@@ -728,28 +707,73 @@
         });
     }
 
-    function abrirComentarios(postId) {
+    function abrirComentarios(postId, comentarioPaiId = null, nomeAutorPai = null) {
         $('#modalPostId').val(postId);
+        $('#modalComentarioPaiId').val(comentarioPaiId || '');
+        $('#textoComentario').val('');
+
+        const $labelAlvo = $('#labelRespondendoA');
+        if (comentarioPaiId && nomeAutorPai) {
+            $labelAlvo.html(`<i class="bi bi-reply-fill me-1 text-primary"></i>Respondendo a <strong>@${nomeAutorPai}</strong> <a href="javascript:void(0)" class="ms-2 text-danger text-decoration-none" onclick="limparAlvoResposta()">cancelar</a>`).removeClass('d-none');
+        } else {
+            $labelAlvo.addClass('d-none').empty();
+        }
+
         const modal = new bootstrap.Modal(document.getElementById('modalComentario'));
         modal.show();
     }
 
     function enviarComentarioModal() {
         const postId = $('#modalPostId').val();
+        const comentarioPaiId = $('#modalComentarioPaiId').val();
         const texto = $('#textoComentario').val();
-        if (!texto.trim()) return;
+        if (!texto || !texto.trim()) return;
+
+        const payload = {
+            texto: texto,
+            csrf_token: "{{ csrf_token() }}"
+        };
+        if (comentarioPaiId) {
+            payload.id_comentario_pai = comentarioPaiId;
+        }
+
         $.ajax({
             url: "/comentar_post/" + postId,
             method: 'POST',
-            data: { texto: texto, csrf_token: "{{ csrf_token() }}" },
+            data: payload,
             success: function(response) {
-                if (response.status === "success" || response.status === "sucesso") { window.location.reload(); }
+                if (response.status === "success" || response.status === "sucesso") {
+                    window.location.reload();
+                }
             },
-            error: function(xhr) { alert("Erro ao enviar comentário: " + xhr.responseText); }
+            error: function(xhr) {
+                alert("Erro ao enviar comentário: " + xhr.responseText);
+            }
         });
     }
 
-window.uploadCapaAutomatica = function(input) {
+    function excluirComentarioItem(comentarioId) {
+        if (!confirm("Deseja remover este comentário?")) return;
+        $.ajax({
+            url: "/excluir_comentario/" + comentarioId,
+            method: 'POST',
+            data: { csrf_token: "{{ csrf_token() }}" },
+            success: function(response) {
+                if (response.status === "success" || response.status === "sucesso") {
+                    window.location.reload();
+                }
+            },
+            error: function(xhr) {
+                alert("Erro ao remover comentário.");
+            }
+        });
+    }
+    function limparAlvoResposta() {
+        $('#modalComentarioPaiId').val('');
+        $('#labelRespondendoA').addClass('d-none').empty();
+    }
+
+    window.uploadCapaAutomatica = function(input) {
         if (input.files && input.files[0]) {
             document.body.style.cursor = 'wait';
             const formData = new FormData();
@@ -1016,5 +1040,7 @@ window.uploadCapaAutomatica = function(input) {
 {% if e_o_proprio %}
     {% include "partials/_modal_card_pioneiro.html" %}
 {% endif %}
+
+{% include "partials/_modal_comentarios.html" %}
 
 {% endblock %}

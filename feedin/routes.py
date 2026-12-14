@@ -6118,36 +6118,71 @@ def editar_post(post_id):
     return redirect(request.referrer)
 
 
+def _coletar_ids_cadeia_repost(post_alvo, post_orig, autor_repost_id):
+    """Retorna IDs preservando ordem e sem duplicar quem já está na cadeia."""
+    ids_ordenados = []
+    vistos = set()
+
+    def _adicionar(uid):
+        if uid and uid != autor_repost_id and uid not in vistos:
+            vistos.add(uid)
+            ids_ordenados.append(uid)
+
+    # 1. Autor da publicação original
+    _adicionar(post_orig.id_usuario)
+
+    # 2. Pessoas já marcadas/confirmadas na origem e no alvo (se for repost intermediário)
+    fontes = [post_orig] if post_alvo.id == post_orig.id else [post_orig, post_alvo]
+    for fonte in fontes:
+        for marc in (fonte.todas_as_marcacoes or []):
+            if getattr(marc, 'status', None) == 'aceito':
+                pid = (
+                    marc.solicitante_id
+                    if getattr(marc, 'solicitante_id', None) and marc.solicitante_id != fonte.id_usuario
+                    else getattr(marc, 'usuario_id', None)
+                )
+                _adicionar(pid)
+
+    # 3. Autor intermediário caso o alvo já seja um repost
+    if post_alvo.id != post_orig.id:
+        _adicionar(post_alvo.id_usuario)
+
+    return ids_ordenados
+
+
 @current_app.route('/postagem/<int:id_post>/repost', methods=['POST'])
 @login_required
 def repostar_memoria(id_post):
     post_alvo = Postagem.query.get_or_404(id_post)
-
-    # Efeito Viral: Se o alvo já for um repost, pegamos o original da raiz
-    if post_alvo.id_repost_original is not None:
-        post_orig = Postagem.query.get(post_alvo.id_repost_original)
-    else:
+    post_orig = Postagem.query.get(post_alvo.id_repost_original) if post_alvo.id_repost_original is not None else post_alvo
+    if not post_orig:
         post_orig = post_alvo
 
-    # Regra de Negócio: Evita que o usuário reposte a própria história
     if post_orig.id_usuario == current_user.id:
         flash('Você não pode repostar sua própria história!', 'warning')
         return redirect(request.referrer or url_for('dashboard'))
 
-    # Cria o registro do Repost herdando LOCAL e fixando o texto
     novo_repost = Postagem(
-        conteudo=f"Repostando @{post_orig.autor.username}",  # Texto simplificado combinado
+        conteudo=f"Repostando @{post_orig.autor.username}",
         id_usuario=current_user.id,
-        id_repost_original=post_orig.id,  # Amarração eterna com a raiz
-        id_local=post_orig.id_local,  # Preserva o vínculo do estabelecimento histórico
+        id_repost_original=post_orig.id,
+        id_local=post_orig.id_local,
+        id_epoca=post_orig.id_epoca,
         data_criacao=datetime.now(timezone.utc)
     )
-
-    # Nota: Se no futuro for capturar novas taxonomias, o espaço é aqui.
-
     database.session.add(novo_repost)
-    database.session.commit()
+    database.session.flush()  # Garante novo_repost.id antes de gravar marcações
 
+    ids_presentes = _coletar_ids_cadeia_repost(post_alvo, post_orig, current_user.id)
+    for uid in ids_presentes:
+        database.session.add(MarcacaoPostagem(
+            postagem_id=novo_repost.id,
+            usuario_id=uid,
+            solicitante_id=current_user.id,
+            status='aceito'
+        ))
+
+    database.session.commit()
     flash('Memória propagada com sucesso no seu mural!', 'success')
     return redirect(request.referrer or url_for('dashboard'))
 
@@ -6215,65 +6250,73 @@ def excluir_post(post_id):
 @login_required
 def comentar_post(post_id):
     post_alvo = Postagem.query.get_or_404(post_id)
-    texto = request.form.get('texto')
+    texto = (request.form.get('texto') or '').strip()
+    raw_pai_id = request.form.get('id_comentario_pai')
 
-    if not texto or len(texto.strip()) == 0:
+    if not texto:
         return jsonify({"status": "error", "message": "O comentário não pode estar vazio."}), 400
 
-    # 🚨 INTELIGÊNCIA DE REDIRECIONAMENTO DO REPOST:
-    # Se o post onde o usuário comentou for um repost, mudamos o alvo para a raiz histórica original
-    if post_alvo.id_repost_original is not None:
-        post = Postagem.query.get(post_alvo.id_repost_original)
-        id_final_postagem = post.id
-    else:
+    # Redireciona repost para a postagem raiz original
+    post = Postagem.query.get(post_alvo.id_repost_original) if post_alvo.id_repost_original is not None else post_alvo
+    if not post:
         post = post_alvo
-        id_final_postagem = post_alvo.id
+    id_final_postagem = post.id
+
+    id_comentario_pai = None
+    comentario_pai_obj = None
+    if raw_pai_id and str(raw_pai_id).isdigit():
+        pai_candidato = PostagemComentario.query.get(int(raw_pai_id))
+        if pai_candidato and pai_candidato.id_postagem == id_final_postagem and pai_candidato.ativo:
+            id_comentario_pai = pai_candidato.id
+            comentario_pai_obj = pai_candidato
 
     try:
-        # O comentário é fisicamente atrelado à postagem raiz
         novo_comentario = PostagemComentario(
             id_postagem=id_final_postagem,
             id_usuario=current_user.id,
+            id_comentario_pai=id_comentario_pai,
             texto=texto,
             data_comentario=datetime.now(timezone.utc),
             ativo=True
         )
         database.session.add(novo_comentario)
 
-        # =========================================================================
-        # MOTOR DE DISTRIBUIÇÃO DE NOTIFICAÇÕES EXPANDIDO (MANTIDO E PROTEGIDO)
-        # =========================================================================
         usuarios_notificados = set()
 
-        # 1. Notifica o dono do post original (raiz)
-        if post.id_usuario != current_user.id:
-            notif_dono = Notificacao(
+        # Se for resposta a outro comentário, prioriza notificar o autor desse comentário
+        if comentario_pai_obj and comentario_pai_obj.id_usuario != current_user.id:
+            database.session.add(Notificacao(
+                id_usuario_destino=comentario_pai_obj.id_usuario,
+                id_usuario_origem=current_user.id,
+                id_postagem_referencia=post.id,
+                mensagem="respondeu ao seu comentário.",
+                tipo="comentario"
+            ))
+            usuarios_notificados.add(comentario_pai_obj.id_usuario)
+
+        if post.id_usuario != current_user.id and post.id_usuario not in usuarios_notificados:
+            database.session.add(Notificacao(
                 id_usuario_destino=post.id_usuario,
                 id_usuario_origem=current_user.id,
                 id_postagem_referencia=post.id,
                 mensagem="comentou em sua publicação.",
                 tipo="comentario"
-            )
-            database.session.add(notif_dono)
+            ))
             usuarios_notificados.add(post.id_usuario)
 
-        # 2. Notifica as pessoas confirmadas marcadas na foto original
         for pessoa in post.pessoas_marcadas_confirmadas:
             if pessoa.id != current_user.id and pessoa.id not in usuarios_notificados:
-                notif_marcado = Notificacao(
+                database.session.add(Notificacao(
                     id_usuario_destino=pessoa.id,
                     id_usuario_origem=current_user.id,
                     id_postagem_referencia=post.id,
                     mensagem="comentou em uma lembrança onde você está identificado.",
                     tipo="comentario"
-                )
-                database.session.add(notif_marcado)
+                ))
                 usuarios_notificados.add(pessoa.id)
 
-        # 3. Notifica os usuários que seguem as tags dessa publicação original
         if post.tags:
             tag_ids = [t.id for t in post.tags]
-
             usuarios_interessados_ids = [res[0] for res in database.session.query(
                 usuarios_interesses.c.usuario_id
             ).filter(
@@ -6282,16 +6325,14 @@ def comentar_post(post_id):
 
             for user_id in usuarios_interessados_ids:
                 if user_id != current_user.id and user_id not in usuarios_notificados:
-                    notif_tag = Notificacao(
+                    database.session.add(Notificacao(
                         id_usuario_destino=user_id,
                         id_usuario_origem=current_user.id,
                         id_postagem_referencia=post.id,
                         mensagem="comentou em uma publicação sobre um tema que você segue.",
                         tipo="comentario"
-                    )
-                    database.session.add(notif_tag)
+                    ))
                     usuarios_notificados.add(user_id)
-        # =========================================================================
 
         database.session.commit()
         return jsonify({"status": "success", "message": "Comentário enviado!"})

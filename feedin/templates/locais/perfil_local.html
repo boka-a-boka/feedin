@@ -810,6 +810,221 @@ async function seguirTagDireto(tagId, botaoEl) {
     }
 }
 
+function getCsrfTokenLocal() {
+        return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+            || document.querySelector('input[name="csrf_token"]')?.value
+            || "{{ csrf_token() if csrf_token is defined else '' }}";
+    }
+
+    function voltarAoTopo() {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function reagirPostagem(postId, tipoReacao) {
+        const csrfToken = getCsrfTokenLocal();
+        const params = new URLSearchParams();
+        if (csrfToken) params.append('csrf_token', csrfToken);
+
+        try {
+            const resp = await fetch(`/reagir_post/${postId}/${tipoReacao}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                    ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+                },
+                body: params.toString()
+            });
+            const dados = await resp.json().catch(() => null);
+            if (resp.ok && dados && (dados.status === 'success' || dados.status === 'sucesso')) {
+                window.location.reload();
+            }
+        } catch (err) {
+            console.error('Erro na reação:', err);
+        }
+    }
+
+    function abrirComentarios(postId, comentarioPaiId = null, nomeAutorPai = null) {
+        const inputPost = document.getElementById('modalPostId');
+        const inputPai = document.getElementById('modalComentarioPaiId');
+        const textarea = document.getElementById('textoComentario');
+        const labelAlvo = document.getElementById('labelRespondendoA');
+
+        if (inputPost) inputPost.value = postId;
+        if (inputPai) inputPai.value = comentarioPaiId || '';
+        if (textarea) textarea.value = '';
+
+        if (labelAlvo) {
+            if (comentarioPaiId && nomeAutorPai) {
+                labelAlvo.innerHTML = `<i class="bi bi-reply-fill me-1 text-primary"></i>Respondendo a <strong>@${nomeAutorPai}</strong> <a href="javascript:void(0)" class="ms-2 text-danger text-decoration-none" onclick="limparAlvoResposta()">cancelar</a>`;
+                labelAlvo.classList.remove('d-none');
+            } else {
+                labelAlvo.classList.add('d-none');
+                labelAlvo.innerHTML = '';
+            }
+        }
+
+        const modalEl = document.getElementById('modalComentario');
+        if (modalEl) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    }
+
+    function limparAlvoResposta() {
+        const inputPai = document.getElementById('modalComentarioPaiId');
+        const labelAlvo = document.getElementById('labelRespondendoA');
+        if (inputPai) inputPai.value = '';
+        if (labelAlvo) {
+            labelAlvo.classList.add('d-none');
+            labelAlvo.innerHTML = '';
+        }
+    }
+
+    async function enviarComentarioModal() {
+        const postId = document.getElementById('modalPostId')?.value;
+        const comentarioPaiId = document.getElementById('modalComentarioPaiId')?.value;
+        const texto = document.getElementById('textoComentario')?.value || '';
+        if (!postId || !texto.trim()) return;
+
+        const csrfToken = getCsrfTokenLocal();
+        const params = new URLSearchParams();
+        params.append('texto', texto);
+        if (comentarioPaiId) params.append('id_comentario_pai', comentarioPaiId);
+        if (csrfToken) params.append('csrf_token', csrfToken);
+
+        try {
+            const resp = await fetch(`/comentar_post/${postId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                    ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+                },
+                body: params.toString()
+            });
+            const dados = await resp.json().catch(() => null);
+            if (resp.ok && dados && (dados.status === 'success' || dados.status === 'sucesso')) {
+                window.location.reload();
+            } else {
+                alert((dados && dados.message) || 'Erro ao enviar comentário.');
+            }
+        } catch (err) {
+            console.error('Erro ao enviar comentário:', err);
+            alert('Erro de conexão ao enviar comentário.');
+        }
+    }
+
+    async function excluirComentarioItem(comentarioId) {
+        if (!confirm('Deseja remover este comentário?')) return;
+        const csrfToken = getCsrfTokenLocal();
+        const params = new URLSearchParams();
+        if (csrfToken) params.append('csrf_token', csrfToken);
+
+        try {
+            const resp = await fetch(`/excluir_comentario/${comentarioId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                    ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {})
+                },
+                body: params.toString()
+            });
+            const dados = await resp.json().catch(() => null);
+            if (resp.ok && dados && (dados.status === 'success' || dados.status === 'sucesso')) {
+                window.location.reload();
+            } else {
+                alert((dados && dados.message) || 'Não foi possível remover o comentário.');
+            }
+        } catch (err) {
+            console.error('Erro ao excluir comentário:', err);
+        }
+    }
+
+    function dispararEdicaoPeloCard(elementoBotao) {
+        const postId = elementoBotao.getAttribute('data-post-id');
+        const conteudoAtual = elementoBotao.getAttribute('data-conteudo');
+        const idEpocaAtual = elementoBotao.getAttribute('data-epoca');
+        const idLocalAtual = elementoBotao.getAttribute('data-local');
+        abrirModalEditarPostagem(postId, conteudoAtual, idEpocaAtual, idLocalAtual);
+    }
+
+    function abrirModalEditarPostagem(postId, conteudoAtual, idEpocaAtual, idLocalAtual) {
+        const formEditar = document.getElementById('formEditarPost');
+        if (formEditar) formEditar.action = `/editar_post/${postId}`;
+
+        const textareaConteudo = document.getElementById('inputConteudoPost');
+        if (textareaConteudo) {
+            textareaConteudo.value = conteudoAtual || '';
+            textareaConteudo.style.height = 'auto';
+            textareaConteudo.style.height = textareaConteudo.scrollHeight + 'px';
+        }
+
+        const selectEpoca = document.getElementById('selectEpocaPost');
+        if (selectEpoca && idEpocaAtual) selectEpoca.value = idEpocaAtual;
+
+        const inputFalso = document.getElementById('inputLocalFalsoBusca');
+        const hiddenLocal = document.getElementById('selectLocalPost');
+        const datalistLocais = document.getElementById('listaLocaisSeguidos');
+
+        if (hiddenLocal) hiddenLocal.value = idLocalAtual || '0';
+        if (inputFalso && datalistLocais) {
+            let nomeEncontrado = '';
+            for (const opt of datalistLocais.options) {
+                if (opt.getAttribute('data-id') == idLocalAtual) {
+                    nomeEncontrado = opt.value;
+                    break;
+                }
+            }
+            inputFalso.value = nomeEncontrado;
+        }
+
+        const modalElement = document.getElementById('modalEditarPost');
+        if (modalElement) {
+            bootstrap.Modal.getOrCreateInstance(modalElement).show();
+        }
+    }
+
+    async function confirmarExclusaoPostagem(postId) {
+        if (!confirm('Você tem certeza que deseja excluir esta publicação?')) return;
+        const csrfToken = getCsrfTokenLocal();
+        try {
+            await fetch(`/excluir_post/${postId}`, {
+                method: 'POST',
+                headers: csrfToken ? { 'X-CSRFToken': csrfToken } : {}
+            });
+        } finally {
+            window.location.reload();
+        }
+    }
+
+    function abrirModalAfinidadesRepost(repostId) {
+        const formAfinidades = document.getElementById('formAfinidadesRepost');
+        if (formAfinidades) formAfinidades.action = `/repost/afinidades/${repostId}`;
+        const modalElement = document.getElementById('modalAfinidadesRepost');
+        if (modalElement) bootstrap.Modal.getOrCreateInstance(modalElement).show();
+    }
+
+    function abrirModalEditarAfinidadesRepost(repostId) {
+        abrirModalAfinidadesRepost(repostId);
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const inputFalsoBusca = document.getElementById('inputLocalFalsoBusca');
+        const datalistLocais = document.getElementById('listaLocaisSeguidos');
+        const hiddenLocal = document.getElementById('selectLocalPost');
+        if (inputFalsoBusca && datalistLocais && hiddenLocal) {
+            inputFalsoBusca.addEventListener('input', function(e) {
+                const valorInput = e.target.value;
+                let idEncontrado = '0';
+                for (const opt of datalistLocais.options) {
+                    if (opt.value === valorInput) {
+                        idEncontrado = opt.getAttribute('data-id');
+                        break;
+                    }
+                }
+                hiddenLocal.value = idEncontrado;
+            });
+        }
+    });
+
 </script>
 
 {% endblock %}
