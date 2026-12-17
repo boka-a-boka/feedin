@@ -227,23 +227,27 @@
                         {% endif %}
                     </div>
 
-                    {# 🎬 EMBED EXTERNO DE VÍDEO (YOUTUBE / TIKTOK - SEM ARMAZENAR NO DISCO) #}
+{# 🎬 EMBED EXTERNO DE VÍDEO (YOUTUBE) #}
                     {% if not eh_sistema and extrair_embed_video is defined %}
                         {% set fonte_texto_video = (post_obj.post_original.conteudo if (eh_repost and post_obj and post_obj.post_original and post_obj.post_original.conteudo) else texto_exibicao) %}
                         {% set embed_video = extrair_embed_video(fonte_texto_video) %}
-                        {% if embed_video %}
+                        {% if embed_video and embed_video.plataforma == 'youtube' %}
+                        {% set url_externa_video = embed_video.url_original %}
+
                             <div class="mt-2 mb-3 feedin-video-embed-box"
-                                 data-embed-url="{{ embed_video.embed_url }}"
-                                 data-plataforma="{{ embed_video.plataforma }}">
-                                <div class="ratio ratio-16x9 rounded-4 overflow-hidden bg-dark position-relative d-flex align-items-center justify-content-center feedin-video-placeholder"
-                                     style="cursor: pointer;"
+                                 {% if embed_video.embed_url %}data-embed-url="{{ embed_video.embed_url }}"{% endif %}
+                                 data-plataforma="youtube"
+                                 data-orientacao="{{ embed_video.orientacao or 'horizontal' }}"
+                                 {% if url_externa_video %}data-url-externa="{{ url_externa_video }}"{% endif %}>
+
+                                <div class="rounded-4 overflow-hidden bg-dark position-relative d-flex align-items-center justify-content-center feedin-video-placeholder {% if embed_video.orientacao != 'vertical' %}ratio ratio-16x9{% endif %}"
+                                     style="cursor: pointer; {% if embed_video.orientacao == 'vertical' %}max-width: 340px; aspect-ratio: 9 / 16; margin: 0 auto;{% endif %}"
                                      onclick="ativarPlayerVideoCard(this)">
-                                    <div class="text-center text-white p-3">
-                                        <i class="bi bi-play-circle-fill fs-1 d-block mb-2 text-warning"></i>
-                                        <span class="fw-bold d-block">
-                                            Assistir vídeo do {{ 'YouTube' if embed_video.plataforma == 'youtube' else 'TikTok' }}
-                                        </span>
-                                        <small class="text-white-50 d-block mt-1">Reprodução externa via link, sem ocupar espaço no servidor</small>
+
+                                    <div class="text-center text-white p-3" style="position: relative; z-index: 3;">
+                                        <i class="bi bi-play-circle-fill fs-1 d-block mb-2 text-warning drop-shadow"></i>
+                                        <span class="fw-bold d-block">Assistir vídeo do YouTube</span>
+                                        <small class="text-white-50 d-block mt-1">Reprodução no card</small>
                                     </div>
                                 </div>
                             </div>
@@ -602,13 +606,19 @@
         }
     };
 
-    window.ativarPlayerVideoCard = function(elPlaceholder) {
+ window.ativarPlayerVideoCard = function(elPlaceholder) {
         const box = elPlaceholder ? elPlaceholder.closest('.feedin-video-embed-box') : null;
         if (!box) return;
 
-        const embedUrl = box.getAttribute('data-embed-url');
-        const plataforma = box.getAttribute('data-plataforma');
-        if (!embedUrl) return;
+        const embedUrl = (box.getAttribute('data-embed-url') || '').trim();
+        const urlExterna = (box.getAttribute('data-url-externa') || '').trim();
+
+        if (!embedUrl) {
+            if (urlExterna) {
+                window.open(urlExterna, '_blank', 'noopener,noreferrer');
+            }
+            return;
+        }
 
         const iframe = document.createElement('iframe');
         iframe.src = embedUrl;
@@ -621,11 +631,6 @@
             'allow',
             'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture'
         );
-
-        if (plataforma === 'tiktok') {
-            elPlaceholder.classList.remove('ratio-16x9');
-            elPlaceholder.style.minHeight = '480px';
-        }
 
         elPlaceholder.innerHTML = '';
         elPlaceholder.appendChild(iframe);

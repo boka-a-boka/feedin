@@ -5517,6 +5517,8 @@ def ver_perfil(usuario_id):
     # 🔥 INJEÇÃO NECESSÁRIA: Busca todas as épocas ordenadas pela cronologia
     epocas_todas = Epoca.query.order_by(Epoca.ordem_cronologica.asc()).all()
 
+    ids_locais_proprietario = obter_ids_locais_proprietario(current_user)
+
     # 3. RETORNO DA ROTA
     return render_template("perfil_publico.html",
                            user_alvo=user_alvo,
@@ -5540,6 +5542,7 @@ def ver_perfil(usuario_id):
                            signo_icone=s_icone,
                            form_convite=form_convite,
                            aniversariantes_dia=aniversariantes_dia,
+                           ids_locais_proprietario=ids_locais_proprietario,
                            aniversariantes_semana=aniversariantes_semana)
 
 
@@ -5772,6 +5775,8 @@ def criar_postagem():
     from zoneinfo import ZoneInfo
     from PIL import Image, ImageOps
     from feedin.models import Postagem, Local, AtividadeLocal, Taxonomia, MarcacaoPostagem, UsuarioLocalEpoca
+    from feedin.modules.auth.models import ModCadastroCliente
+    from feedin.modules.empresa.models import ColaboradorContrato
 
     fuso_brasil = ZoneInfo("America/Sao_Paulo")
     url_retorno = request.referrer or '/'
@@ -5791,6 +5796,34 @@ def criar_postagem():
     tem_arquivo = bool(arquivo and arquivo.filename)
     local = Local.query.get(id_local) if id_local and id_local.isdigit() else None
 
+    # Permissão do recurso de YouTube:
+    # - Admin da plataforma: nivel_acesso == 9999
+    # - Proprietário da empresa: contrato com papel_nome == 'proprietário' para a empresa marcada
+    eh_admin_plataforma = getattr(current_user, 'nivel_acesso', None) == 9999
+
+    eh_proprietario_empresa = False
+    if local:
+        empresa_id_alvo = getattr(local, 'empresa_id', None) or local.id
+        clientes_ids = [
+            c.id for c in ModCadastroCliente.query.filter_by(usuario_id=current_user.id).all()
+        ]
+        filtros_vinculo = [ColaboradorContrato.id_usuario == current_user.id]
+        if clientes_ids:
+            filtros_vinculo.append(ColaboradorContrato.id_cadastro_cliente.in_(clientes_ids))
+
+        contratos = ColaboradorContrato.query.filter(
+            ColaboradorContrato.id_local == empresa_id_alvo,
+            or_(*filtros_vinculo)
+        ).all()
+
+        eh_proprietario_empresa = any(
+            (contrato.papel_nome or '').strip().lower() in ('proprietario', 'proprietário')
+            and (not contrato.status_profissional or contrato.status_profissional.strip().lower() in ('ativo', 'ativa'))
+            for contrato in contratos
+        )
+
+    pode_usar_youtube = bool(eh_admin_plataforma or eh_proprietario_empresa)
+
     # Tratamento de ID numérico para Época (se enviado ID)
     id_epoca_num = int(epoca) if epoca and epoca.isdigit() else None
 
@@ -5804,27 +5837,32 @@ def criar_postagem():
 
         conteudo = f"{texto_gerado}. {conteudo}" if conteudo else texto_gerado
 
-    # Se o usuário informou um link no campo dedicado de vídeo, garante que ele faça parte do conteúdo salvo
-    if url_video and url_video not in conteudo:
+    # Só incorpora url_video quando o usuário tem permissão para usar o recurso do YouTube
+    if url_video and pode_usar_youtube and url_video not in conteudo:
         conteudo = f"{conteudo}\n{url_video}".strip() if conteudo else url_video
 
-    # Verifica se há link de vídeo externo suportado (YouTube / TikTok)
+    # Verifica se há link de vídeo externo do YouTube
     helper_video = globals().get('extrair_embed_video') or getattr(current_app.jinja_env.globals, 'get', lambda *_: None)('extrair_embed_video')
-    embed_video = helper_video(conteudo) if callable(helper_video) else None
-    tem_video = bool(embed_video)
+    embed_video = helper_video(conteudo) if (pode_usar_youtube and callable(helper_video)) else None
+    tem_video = bool(embed_video and embed_video.get('plataforma') == 'youtube')
 
     # 3. Validação de Regras de Negócio
     if not conteudo and not tem_arquivo:
-        flash("Sua memória precisa de um texto, uma foto ou um link de vídeo (YouTube/TikTok)!", "warning")
+        flash("Sua memória precisa de um texto ou uma foto!", "warning")
         return redirect(url_retorno)
 
     imagem_obrigatoria = True
     if (local and not local.esta_ativo) or tipo_postagem in ['vinculo', 'obito']:
         imagem_obrigatoria = False
 
-    # Exige fotografia apenas quando não houver vídeo externo válido nem exceção do tipo/local
+    # Exige fotografia apenas quando não houver vídeo válido do YouTube nem exceção do tipo/local
     if imagem_obrigatoria and not tem_arquivo and not tem_video:
-        flash("Para este registro, envie uma foto ou informe um link válido do YouTube ou TikTok.", "warning")
+        msg_sem_midia = (
+            "Para este registro, envie uma foto ou informe um link válido do YouTube."
+            if pode_usar_youtube
+            else "Para este registro, envie uma foto."
+        )
+        flash(msg_sem_midia, "warning")
         return redirect(url_retorno)
 
     # 4. Processamento de Imagem (Isolado na raiz static/uploads/posts)
@@ -7826,55 +7864,191 @@ def admin_alternar_status_departamento(depto_id):
 
     return redirect(url_for('admin_sistema'))
 
+
 import re
-from urllib.parse import urlparse, parse_qs
+import time
+from urllib.parse import quote, urlparse
+import requests
+
+_CACHE_TTL_SEGUNDOS = 60 * 60 * 6  # 6 horas
+_CACHE_MAX_ITENS = 512
+_VIDEO_CACHE: dict[str, tuple[float, dict | None]] = {}
 
 
-def extrair_embed_video(texto: str):
-    if not texto:
+def _cache_get(chave: str):
+    item = _VIDEO_CACHE.get(chave)
+    if not item:
+        return False, None
+    expira_em, valor = item
+    if time.monotonic() > expira_em:
+        _VIDEO_CACHE.pop(chave, None)
+        return False, None
+    return True, valor
+
+
+def _cache_set(chave: str, valor: dict | None) -> None:
+    if len(_VIDEO_CACHE) >= _CACHE_MAX_ITENS:
+        # Remove os itens mais antigos para manter a memória controlada
+        chaves_ordenadas = sorted(_VIDEO_CACHE.items(), key=lambda kv: kv[1][0])
+        for k, _ in chaves_ordenadas[: len(_VIDEO_CACHE) // 4 + 1]:
+            _VIDEO_CACHE.pop(k, None)
+    _VIDEO_CACHE[chave] = (time.monotonic() + _CACHE_TTL_SEGUNDOS, valor)
+
+
+def _extrair_id_youtube(url: str) -> str | None:
+    padroes = [
+        r"(?:youtube\.com/watch\?.*v=|youtube\.com/shorts/|youtube\.com/embed/|youtu\.be/)([A-Za-z0-9_-]{6,})",
+    ]
+    for padrao in padroes:
+        m = re.search(padrao, url, re.IGNORECASE)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _resolver_url_final(url: str) -> str:
+    try:
+        resp = requests.get(
+            url,
+            allow_redirects=True,
+            timeout=4,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/124.0.0.0 Safari/537.36"
+                )
+            },
+        )
+        return resp.url or url
+    except Exception:
+        return url
+
+def extrair_embed_video(texto_ou_url: str) -> dict | None:
+    if not texto_ou_url:
         return None
 
-    urls = re.findall(r'https?://[^\s<>"\']+', texto)
-    for raw_url in urls:
-        url_limpa = raw_url.rstrip('.,);!?]')
-        try:
-            parsed = urlparse(url_limpa)
-        except Exception:
+    urls = re.findall(r"https?://[^\s<>'\"]+", texto_ou_url)
+    for url in urls:
+        url_limpa = url.rstrip(".,!?;:)")
+        hit, cached = _cache_get(url_limpa)
+        if hit:
+            if cached:
+                return dict(cached)
             continue
 
-        host = (parsed.netloc or '').lower().lstrip('www.')
-        path = parsed.path or ''
+        parsed = urlparse(url_limpa)
+        host = (parsed.netloc or "").lower()
+        resultado: dict | None = None
 
-        # 1. YouTube (watch, youtu.be, shorts, embed)
-        video_id = None
-        if host == 'youtu.be':
-            partes = [p for p in path.split('/') if p]
-            if partes:
-                video_id = partes[0]
-        elif host in ('youtube.com', 'm.youtube.com', 'music.youtube.com'):
-            if path == '/watch':
-                video_id = parse_qs(parsed.query).get('v', [None])[0]
-            elif path.startswith('/shorts/') or path.startswith('/embed/'):
-                partes = [p for p in path.split('/') if p]
-                if len(partes) >= 2:
-                    video_id = partes[1]
-
-        if video_id and re.fullmatch(r'[A-Za-z0-9_-]{6,20}', video_id):
-            return {
-                'plataforma': 'youtube',
-                'embed_url': f'https://www.youtube-nocookie.com/embed/{video_id}',
-                'url_original': url_limpa,
-            }
-
-        # 2. TikTok (links com /video/<id>)
-        if host in ('tiktok.com', 'm.tiktok.com'):
-            match = re.search(r'/video/(\d+)', path)
-            if match:
-                tt_id = match.group(1)
-                return {
-                    'plataforma': 'tiktok',
-                    'embed_url': f'https://www.tiktok.com/embed/v2/{tt_id}',
-                    'url_original': url_limpa,
+        # 1. YouTube (watch, shorts, youtu.be, embed)
+        if "youtube.com" in host or "youtu.be" in host:
+            yt_id = _extrair_id_youtube(url_limpa)
+            if yt_id:
+                eh_shorts = "/shorts/" in url_limpa.lower()
+                resultado = {
+                    "plataforma": "youtube",
+                    "orientacao": "vertical" if eh_shorts else "horizontal",
+                    "embed_url": f"https://www.youtube.com/embed/{yt_id}",
+                    "thumbnail_url": f"https://img.youtube.com/vi/{yt_id}/hqdefault.jpg",
+                    "url_original": url_limpa,
                 }
 
+        if resultado:
+            _cache_set(url_limpa, resultado)
+            return dict(resultado)
+
+        _cache_set(url_limpa, None)
+
     return None
+
+def _pode_usar_youtube_na_postagem(usuario, local_obj):
+    import unicodedata
+    from sqlalchemy import or_
+    from feedin.modules.auth.models import ModCadastroCliente
+
+    # 1. Administrador da plataforma
+    if getattr(usuario, 'nivel_acesso', None) == 9999:
+        return True
+
+    # 2. Administrador/proprietário de empresa exige empresa/local marcado
+    if not local_obj:
+        return False
+
+    empresa_id_alvo = getattr(local_obj, 'empresa_id', None) or getattr(local_obj, 'id', None)
+    if not empresa_id_alvo:
+        return False
+
+    def _norm(txt):
+        if not txt:
+            return ''
+        return unicodedata.normalize('NFKD', str(txt)).encode('ascii', 'ignore').decode('ascii').strip().lower()
+
+    # Localiza o modelo ColaboradorContrato conforme o módulo carregado
+    colab_model = globals().get('ColaboradorContrato')
+    if not colab_model:
+        for mod_path in ('feedin.modules.empresa.models', 'feedin.modules.agenda.models', 'feedin.models'):
+            try:
+                mod = __import__(mod_path, fromlist=['ColaboradorContrato'])
+                if hasattr(mod, 'ColaboradorContrato'):
+                    colab_model = getattr(mod, 'ColaboradorContrato')
+                    break
+            except Exception:
+                continue
+
+    if not colab_model:
+        return False
+
+    # IDs de ModCadastroCliente vinculados a este Usuario
+    ids_cadastro_cliente = [
+        c.id for c in ModCadastroCliente.query.filter_by(usuario_id=usuario.id).all() if c.id
+    ]
+
+    filtros_usuario = [colab_model.id_usuario == usuario.id]
+    if ids_cadastro_cliente:
+        filtros_usuario.append(colab_model.id_cadastro_cliente.in_(ids_cadastro_cliente))
+
+    contratos = colab_model.query.filter(
+        colab_model.id_local == empresa_id_alvo,
+        or_(*filtros_usuario)
+    ).all()
+
+    for contrato in contratos:
+        if contrato.status_profissional and _norm(contrato.status_profissional) not in ('ativo', 'ativa'):
+            continue
+        if _norm(contrato.papel_nome) == 'proprietario':
+            return True
+
+    return False
+
+from sqlalchemy import or_
+from feedin.modules.auth.models import ModCadastroCliente
+from feedin.modules.empresa.models import ColaboradorContrato
+
+
+def obter_ids_locais_proprietario(usuario) -> list[int]:
+    if not usuario or not getattr(usuario, "is_authenticated", False):
+        return []
+
+    clientes_ids = [
+        c.id
+        for c in ModCadastroCliente.query.filter_by(usuario_id=usuario.id).all()
+        if c.id
+    ]
+
+    filtros_vinculo = [ColaboradorContrato.id_usuario == usuario.id]
+    if clientes_ids:
+        filtros_vinculo.append(ColaboradorContrato.id_cadastro_cliente.in_(clientes_ids))
+
+    contratos = ColaboradorContrato.query.filter(or_(*filtros_vinculo)).all()
+
+    ids_locais = set()
+    for contrato in contratos:
+        papel = (contrato.papel_nome or "").strip().lower()
+        status = (contrato.status_profissional or "").strip().lower()
+
+        if papel in ("proprietario", "proprietário") and (not status or status in ("ativo", "ativa")):
+            if contrato.id_local is not None:
+                ids_locais.add(int(contrato.id_local))
+
+    return sorted(ids_locais)

@@ -41,17 +41,6 @@ def extrair_embed_video(texto: str):
                 'url_original': url_limpa,
             }
 
-        # 2. TikTok (links com /video/<id>)
-        if host in ('tiktok.com', 'm.tiktok.com'):
-            match = re.search(r'/video/(\d+)', path)
-            if match:
-                tt_id = match.group(1)
-                return {
-                    'plataforma': 'tiktok',
-                    'embed_url': f'https://www.tiktok.com/embed/v2/{tt_id}',
-                    'url_original': url_limpa,
-                }
-
     return None
 
 

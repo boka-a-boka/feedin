@@ -1075,7 +1075,7 @@ def editar_perfil():
                     identidade.nome_completo_oficial = nome_real
                     identidade.data_nascimento = data_nasc_obj
 
-            # 3. 💾 GRAVAÇÃO GARANTIDA NO MODCADASTROCLIENTE
+            # 3. GRAVAÇÃO NO MODCADASTROCLIENTE (sem alterar usuario_id aqui)
             if cliente_local:
                 cliente_local.nome = nome_real
                 cliente_local.data_nascimento = data_nasc_obj

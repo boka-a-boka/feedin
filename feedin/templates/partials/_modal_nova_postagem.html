@@ -1,3 +1,6 @@
+{% set eh_admin_yt_modal = current_user.is_authenticated and (current_user.nivel_acesso == 9999) %}
+{% set locais_prop_modal = ids_locais_proprietario | default([]) %}
+
 <div class="modal fade" id="modalNovaPostagem" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content border-0 rounded-4 shadow-lg">
@@ -33,25 +36,25 @@
                         </div>
                     </div>
 
-                    <!-- Campo Explícito de Vídeo Externo (YouTube / TikTok) -->
-                    <div class="mb-3">
+                    <!-- Campo Explícito de Vídeo Externo (YouTube) - Restrito a Admin da Plataforma ou Proprietário da Empresa -->
+                    <div id="container-recurso-video-nova" class="mb-3 d-none">
                         <button type="button"
                                 class="btn btn-sm btn-outline-secondary rounded-pill"
                                 onclick="toggleCampoVideoNovaPostagem()">
-                            <i class="bi bi-camera-video me-1"></i> Adicionar vídeo (YouTube ou TikTok)
+                            <i class="bi bi-camera-video me-1"></i> Adicionar vídeo YouTube
                         </button>
 
                         <div id="bloco-campo-video-nova" class="mt-2 d-none p-3 rounded-3 bg-light border">
                             <label for="inputUrlVideoNovaPostagem" class="form-label small fw-bold mb-1">
-                                Link do vídeo (YouTube ou TikTok)
+                                Link do vídeo (YouTube)
                             </label>
                             <input type="url"
                                    class="form-control form-control-sm"
                                    id="inputUrlVideoNovaPostagem"
                                    name="url_video"
-                                   placeholder="Ex.: https://youtu.be/... ou https://www.tiktok.com/@usuario/video/...">
+                                   placeholder="Ex.: https://youtu.be/...">
                             <small class="text-muted d-block mt-1">
-                                Reprodução externa via link, sem ocupar disco no servidor. Vídeos horizontais (16:9) e verticais como Shorts/TikTok (9:16) se ajustam ao quadro.
+                                Reprodução externa: vídeos horizontais (16:9).
                             </small>
                         </div>
                     </div>
@@ -147,7 +150,29 @@
 </div>
 
 <script>
-// 0. Alterna campo explícito de vídeo (YouTube / TikTok)
+const EH_ADMIN_PLATAFORMA_YT = {{ 'true' if eh_admin_yt_modal else 'false' }};
+const LOCAIS_PROPRIETARIO_YT = new Set({{ locais_prop_modal | map('string') | list | tojson }});
+
+function atualizarDisponibilidadeVideoNovaPostagem() {
+    const containerRecurso = document.getElementById('container-recurso-video-nova');
+    const blocoCampo = document.getElementById('bloco-campo-video-nova');
+    const inputUrl = document.getElementById('inputUrlVideoNovaPostagem');
+    const hiddenLocal = document.getElementById('idLocalHidden');
+
+    if (!containerRecurso) return;
+
+    const idLocalAtual = hiddenLocal ? String(hiddenLocal.value || '').trim() : '';
+    const podeExibir = EH_ADMIN_PLATAFORMA_YT || (Boolean(idLocalAtual) && LOCAIS_PROPRIETARIO_YT.has(idLocalAtual));
+
+    containerRecurso.classList.toggle('d-none', !podeExibir);
+
+    if (!podeExibir) {
+        if (blocoCampo) blocoCampo.classList.add('d-none');
+        if (inputUrl) inputUrl.value = '';
+    }
+}
+
+// 0. Alterna campo explícito de vídeo (YouTube)
 function toggleCampoVideoNovaPostagem() {
     const bloco = document.getElementById('bloco-campo-video-nova');
     const input = document.getElementById('inputUrlVideoNovaPostagem');
@@ -293,6 +318,19 @@ document.addEventListener('DOMContentLoaded', function() {
     const modalEl = document.getElementById('modalNovaPostagem');
     if (!modalEl) return;
 
+    atualizarDisponibilidadeVideoNovaPostagem();
+
+    const inputLocalTexto = document.getElementById('buscaLocalPost');
+    const hiddenLocal = document.getElementById('idLocalHidden');
+    if (inputLocalTexto && hiddenLocal) {
+        inputLocalTexto.addEventListener('input', function() {
+            if (!this.value.trim()) {
+                hiddenLocal.value = '';
+            }
+            atualizarDisponibilidadeVideoNovaPostagem();
+        });
+    }
+
     const configurarBusca = (inputId, listaId, rota, callbackItem) => {
         const input = document.getElementById(inputId);
         const lista = document.getElementById(listaId);
@@ -322,6 +360,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             if (inputId === 'buscaLocalPost') {
                                 input.value = item.nome || item.name;
                                 document.getElementById('idLocalHidden').value = item.id;
+                                atualizarDisponibilidadeVideoNovaPostagem();
                             }
                             else if (inputId === 'buscaTagsPost') {
                                 adicionarBadge(item.id, `#${item.nome}`, 'tagsSelecionadas', PostState.tags, 'tagsIdsHidden', 'bg-primary-subtle text-primary');
@@ -383,6 +422,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (blocoVideo) blocoVideo.classList.add('d-none');
 
         modalEl.querySelector('form').reset();
+        atualizarDisponibilidadeVideoNovaPostagem();
     });
 
     document.addEventListener('click', (e) => {
@@ -398,6 +438,8 @@ function adicionarBadge(id, nome, containerId, setObj, inputHiddenId, extraClass
     setObj.add(id);
 
     const container = document.getElementById(containerId);
+    if (!container) return;
+
     const badge = document.createElement('span');
     badge.className = `badge border-0 p-2 rounded-pill mb-1 me-1 animate__animated animate__fadeIn ${extraClass}`;
     badge.style.fontSize = '0.8rem';
@@ -406,10 +448,16 @@ function adicionarBadge(id, nome, containerId, setObj, inputHiddenId, extraClass
     badge.querySelector('i').onclick = () => {
         setObj.delete(id);
         badge.remove();
-        document.getElementById(inputHiddenId).value = Array.from(setObj).join(',');
+        const hiddenInput = document.getElementById(inputHiddenId);
+        if (hiddenInput) {
+            hiddenInput.value = Array.from(setObj).join(',');
+        }
     };
 
     container.appendChild(badge);
-    document.getElementById(inputHiddenId).value = Array.from(setObj).join(',');
+    const hiddenInput = document.getElementById(inputHiddenId);
+    if (hiddenInput) {
+        hiddenInput.value = Array.from(setObj).join(',');
+    }
 }
 </script>
