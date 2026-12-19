@@ -10058,11 +10058,24 @@ def get_prontuario_cliente():
     try:
         cliente_id = request.args.get('cliente_id')
         beneficiario_id = request.args.get('beneficiario_id')
+        agendamento_atual_id = request.args.get('agendamento_id')
 
         if not cliente_id or str(cliente_id).strip() in ('None', 'undefined', ''):
             return jsonify({'sucesso': False, 'mensagem': 'ID do cliente titular é obrigatório.'}), 400
 
         cliente_id_str = str(cliente_id).strip()
+
+        # --- RESOLUÇÃO DO ESTABELECIMENTO ATUAL ---
+        empresa_id_filtro = None
+        raw_empresa_id = request.args.get('empresa_id')
+        if raw_empresa_id and str(raw_empresa_id).strip().isdigit():
+            empresa_id_filtro = int(str(raw_empresa_id).strip())
+        elif agendamento_atual_id and str(agendamento_atual_id).strip().isdigit():
+            ag_atual = AghAgendamento.query.get(int(str(agendamento_atual_id).strip()))
+            if ag_atual and getattr(ag_atual, 'empresa_id', None):
+                empresa_id_filtro = int(ag_atual.empresa_id)
+        elif session.get('empresa_id') and str(session.get('empresa_id')).strip().isdigit():
+            empresa_id_filtro = int(str(session.get('empresa_id')).strip())
 
         # --- BUSCA DO TITULAR ---
         titular = ModCadastroCliente.query.get(cliente_id_str)
@@ -10088,9 +10101,11 @@ def get_prontuario_cliente():
         tipo_persona = str(tipo_persona_raw).lower().strip()
 
         # --- TRATAMENTO DE DATAS E IDADE ---
-        dt_nasc = getattr(atendido, 'data_nascimento_ou_ano', None) if is_beneficiario else getattr(atendido,
-                                                                                                    'data_nascimento',
-                                                                                                    None)
+        dt_nasc = (
+            getattr(atendido, 'data_nascimento_ou_ano', None)
+            if is_beneficiario
+            else getattr(atendido, 'data_nascimento', None)
+        )
         is_aniversario_hoje = False
         nascimento_fmt = "Não informado"
 
@@ -10110,8 +10125,11 @@ def get_prontuario_cliente():
                     nascimento_fmt = f"Ano {ano_fab}" if ano_fab else f"Ano {dt_nasc.year}"
                 else:
                     idade = calcular_idade(dt_nasc)
-                    nascimento_fmt = f"{dt_nasc.strftime('%d/%m/%Y')} ({idade} anos)" if idade is not None else dt_nasc.strftime(
-                        '%d/%m/%Y')
+                    nascimento_fmt = (
+                        f"{dt_nasc.strftime('%d/%m/%Y')} ({idade} anos)"
+                        if idade is not None
+                        else dt_nasc.strftime('%d/%m/%Y')
+                    )
         elif tipo_persona == 'veiculo':
             ano_fab = getattr(atendido, 'ano_fab_veiculo', None)
             nascimento_fmt = f"Ano {ano_fab}" if ano_fab else "Ano N/I"
@@ -10134,7 +10152,7 @@ def get_prontuario_cliente():
             rotulo_secundario_1 = "Marca"
             valor_secundario_1 = getattr(atendido, 'especie_marca', None) or "Não informada"
             rotulo_secundario_2 = "Modelo"
-            valor_secundario_2 = getattr(atendido, 'raca_modelo', None) or "Não informado"
+            valor_secundario_2 = getattr(atendido, 'raca_modelo', None) or "Não informada"
         else:
             if not is_beneficiario:
                 exibir_bloco_secundario = True
@@ -10186,8 +10204,11 @@ def get_prontuario_cliente():
         if not is_beneficiario and foto_url_vinculo:
             foto_url = foto_url_vinculo
         else:
-            foto_url = atendido.url_foto if (is_beneficiario and hasattr(atendido, 'url_foto')) else (
-                    getattr(atendido, 'foto_url', None) or getattr(atendido, 'foto', None))
+            foto_url = (
+                atendido.url_foto
+                if (is_beneficiario and hasattr(atendido, 'url_foto'))
+                else (getattr(atendido, 'foto_url', None) or getattr(atendido, 'foto', None))
+            )
 
         telefone = getattr(atendido, 'telefone', None) or getattr(atendido, 'whatsapp', None)
         usa_telefone_titular = False
@@ -10197,36 +10218,59 @@ def get_prontuario_cliente():
                 telefone = tel_titular
                 usa_telefone_titular = True
 
-        cliente_desde = getattr(atendido, 'criado_em', None) or getattr(atendido, 'created_at', None) or getattr(
-            atendido, 'data_cadastro', None)
-        cliente_desde_fmt = cliente_desde.strftime('%d/%m/%Y') if cliente_desde and hasattr(cliente_desde,
-                                                                                            'strftime') else "--/--/----"
+        cliente_desde = (
+            getattr(atendido, 'criado_em', None)
+            or getattr(atendido, 'created_at', None)
+            or getattr(atendido, 'data_cadastro', None)
+        )
+        cliente_desde_fmt = (
+            cliente_desde.strftime('%d/%m/%Y')
+            if cliente_desde and hasattr(cliente_desde, 'strftime')
+            else "--/--/----"
+        )
 
         # --- 🔍 DIAGNÓSTICO E LOGS DE AUDITORIA DE BUSCA ---
         id_busca_obs = str(beneficiario.id) if is_beneficiario else str(titular.id)
 
-        # 1. Teste de contagem total de registros na tabela de encerramentos para este ID
-        total_encerramentos = AghAgendamentoEncerramento.query.filter(
+        query_total = AghAgendamentoEncerramento.query.filter(
             AghAgendamentoEncerramento.usuario_id == id_busca_obs
-        ).count()
+        )
+        if empresa_id_filtro is not None:
+            query_total = query_total.filter(
+                AghAgendamentoEncerramento.empresa_id == empresa_id_filtro
+            )
+        total_encerramentos = query_total.count()
 
-        # Se for zero, faz uma busca insensível ou sem filtro restrito para ver o que existe no banco
         if total_encerramentos == 0:
-            amostra = AghAgendamentoEncerramento.query.limit(3).all()
+            amostra_q = AghAgendamentoEncerramento.query
+            if empresa_id_filtro is not None:
+                amostra_q = amostra_q.filter(
+                    AghAgendamentoEncerramento.empresa_id == empresa_id_filtro
+                )
+            amostra = amostra_q.limit(3).all()
             print("  ⚠️ Nenhum registro exato encontrado. Amostra de usuario_id salvos na tabela:")
             for item_amostra in amostra:
                 print(
-                    f"     -> encerramento_id={item_amostra.id} | usuario_id='{item_amostra.usuario_id}' | data_fim_real={item_amostra.data_hora_fim_real}")
+                    f"     -> encerramento_id={item_amostra.id} | empresa_id={item_amostra.empresa_id} "
+                    f"| usuario_id='{item_amostra.usuario_id}' | data_fim_real={item_amostra.data_hora_fim_real}"
+                )
         print("====================================================\n")
 
         # --- 🎯 RECUPERAÇÃO DAS OBSERVAÇÕES / HISTÓRICO ---
-        historico_encerramentos = AghAgendamentoEncerramento.query.filter(
+        query_historico = AghAgendamentoEncerramento.query.filter(
             AghAgendamentoEncerramento.usuario_id == id_busca_obs,
             db.or_(
                 AghAgendamentoEncerramento.observacoes.isnot(None),
                 AghAgendamentoEncerramento.observacao.isnot(None)
             )
-        ).order_by(AghAgendamentoEncerramento.data_hora_encerramento.desc()).all()
+        )
+        if empresa_id_filtro is not None:
+            query_historico = query_historico.filter(
+                AghAgendamentoEncerramento.empresa_id == empresa_id_filtro
+            )
+        historico_encerramentos = query_historico.order_by(
+            AghAgendamentoEncerramento.data_hora_encerramento.desc()
+        ).all()
 
         lista_obs_formatada = []
         for enc in historico_encerramentos:
@@ -10240,10 +10284,10 @@ def get_prontuario_cliente():
             autor_nome = "Profissional"
             if enc.colaborador_contrato:
                 autor_nome = (
-                        getattr(enc.colaborador_contrato, 'nome', None) or
-                        getattr(getattr(enc.colaborador_contrato, 'colaborador', None), 'nome', None) or
-                        getattr(enc.colaborador_contrato, 'apelido', None) or
-                        "Profissional"
+                    getattr(enc.colaborador_contrato, 'nome', None)
+                    or getattr(getattr(enc.colaborador_contrato, 'colaborador', None), 'nome', None)
+                    or getattr(enc.colaborador_contrato, 'apelido', None)
+                    or "Profissional"
                 )
 
             lista_obs_formatada.append({
@@ -10253,8 +10297,6 @@ def get_prontuario_cliente():
             })
 
         # --- 🎯 CÁLCULO E DETALHAMENTO DA ÚLTIMA VISITA REGISTRADA ---
-        agendamento_atual_id = request.args.get('agendamento_id')
-
         query_visita = AghAgendamentoEncerramento.query.filter(
             AghAgendamentoEncerramento.usuario_id == id_busca_obs,
             db.or_(
@@ -10262,6 +10304,10 @@ def get_prontuario_cliente():
                 AghAgendamentoEncerramento.data_hora_encerramento.isnot(None)
             )
         )
+        if empresa_id_filtro is not None:
+            query_visita = query_visita.filter(
+                AghAgendamentoEncerramento.empresa_id == empresa_id_filtro
+            )
 
         if agendamento_atual_id and str(agendamento_atual_id).isdigit():
             query_visita = query_visita.filter(
@@ -10305,18 +10351,15 @@ def get_prontuario_cliente():
             except Exception:
                 data_str = dt_visita.strftime('%d/%m/%Y às %H:%M') if dt_visita else "Data não informada"
 
-            # Nome do Profissional
             prof_nome = "Profissional"
             if ultima_visita_enc.colaborador_contrato:
                 prof_nome = (
-                        getattr(ultima_visita_enc.colaborador_contrato, 'nome', None) or
-                        getattr(getattr(ultima_visita_enc.colaborador_contrato, 'colaborador', None), 'nome',
-                                None) or
-                        getattr(ultima_visita_enc.colaborador_contrato, 'apelido', None) or
-                        "Profissional"
+                    getattr(ultima_visita_enc.colaborador_contrato, 'nome', None)
+                    or getattr(getattr(ultima_visita_enc.colaborador_contrato, 'colaborador', None), 'nome', None)
+                    or getattr(ultima_visita_enc.colaborador_contrato, 'apelido', None)
+                    or "Profissional"
                 )
 
-            # Resolução dos Serviços do Agendamento
             servicos_list = []
             if ultima_visita_enc.agendamento and ultima_visita_enc.agendamento.itens:
                 for item in ultima_visita_enc.agendamento.itens:
@@ -10324,10 +10367,8 @@ def get_prontuario_cliente():
                         servicos_list.append(item.nome_servico)
 
             str_servicos = ", ".join(servicos_list) if servicos_list else "Atendimento concluído"
-
             valor_cobrado = float(ultima_visita_enc.valor_final_cobrado or ultima_visita_enc.valor_total or 0.0)
 
-            # Estrutura esperada pelo seu JavaScript
             ultima_visita_obj = {
                 'data': data_str,
                 'valor_total': valor_cobrado,
@@ -10338,29 +10379,36 @@ def get_prontuario_cliente():
         # --- 🎯 APURAÇÃO DOS SERVIÇOS MAIS CONTRATADOS (TOP SERVIÇOS) ---
         from collections import Counter
 
-        # Busca todos os encerramentos do cliente que possuem um agendamento com itens
-        encerramentos_cliente = AghAgendamentoEncerramento.query.filter(
+        query_top_servicos = AghAgendamentoEncerramento.query.filter(
             AghAgendamentoEncerramento.usuario_id == id_busca_obs
-        ).all()
+        )
+        if empresa_id_filtro is not None:
+            query_top_servicos = query_top_servicos.filter(
+                AghAgendamentoEncerramento.empresa_id == empresa_id_filtro
+            )
+        encerramentos_cliente = query_top_servicos.all()
 
         contador_servicos = Counter()
-
         for enc in encerramentos_cliente:
             if enc.agendamento and enc.agendamento.itens:
                 for item in enc.agendamento.itens:
-                    # Considera apenas serviços válidos/não cancelados
                     if getattr(item, 'status_item', None) != 'cancelado':
+                        item_empresa_id = getattr(item, 'empresa_id', None)
+                        if (
+                            empresa_id_filtro is not None
+                            and item_empresa_id is not None
+                            and int(item_empresa_id) != empresa_id_filtro
+                        ):
+                            continue
                         nome_srv = item.nome_servico
                         if nome_srv:
                             contador_servicos[nome_srv] += 1
 
-        # Pega os 5 mais contratados e formata no padrão esperado pelo JS
         top_servicos_lista = [
             {'nome': srv_nome, 'qtd': qtd}
             for srv_nome, qtd in contador_servicos.most_common(5)
         ]
 
-        # Dicionário de resposta com ultima_visita estruturada
         resposta = {
             'sucesso': True,
             'atendido': {
@@ -10375,7 +10423,6 @@ def get_prontuario_cliente():
                 'is_aniversario_hoje': is_aniversario_hoje,
                 'cliente_desde': cliente_desde_fmt,
                 'nascimento_ou_ano': nascimento_fmt,
-
                 'exibir_bloco_secundario': exibir_bloco_secundario,
                 'rotulo_secundario_1': rotulo_secundario_1,
                 'valor_secundario_1': valor_secundario_1,

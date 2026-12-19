@@ -517,6 +517,7 @@
                         <div class="p-3 mb-2 rounded-4 border shadow-sm d-flex flex-column justify-content-center item-agendamento status-{{ status_slug_norm }} {% if eh_avulso_slot %}item-agendamento-avulso{% endif %} {% if status_slug_norm in ['em_atendimento', 'em_andamento'] %}item-agendamento-atendimento border-primary border-2{% elif status_slug_norm == 'concluido' %}item-agendamento-concluido border-success border-2 bg-success bg-opacity-10{% elif status_slug_norm == 'finalizado' %}item-agendamento-finalizado border-warning border-2 bg-light bg-opacity-75 text-muted opacity-90{% elif e_atrasado %}border-danger border-2 shadow{% elif eh_avulso_slot %}border-warning border-2 bg-warning bg-opacity-10{% endif %}"
                              data-id="{{ agend_id_val }}"
                              data-agendamento-id="{{ agend_id_val }}"
+                             data-empresa-id="{{ empresa.id }}"
                              data-tipo="ocupado"
                              data-avulso="{{ '1' if eh_avulso_slot else '0' }}"
                              data-status="{{ status_slug_norm }}"
@@ -635,6 +636,8 @@
                                     <!-- CLIENTE E SERVIÇO -->
                                     <div class="area-cliente-detalhes d-flex align-items-center gap-2 my-1 p-1 rounded"
                                          data-avulso="{{ '1' if eh_avulso_slot else '0' }}"
+                                         data-empresa-id="{{ empresa.id }}"
+                                         data-agendamento-id="{{ agend_id_val }}"
                                          data-cliente-id="{{ cliente_id_slot }}"
                                          data-beneficiario-id="{{ slot.beneficiario_id if slot.beneficiario_id is defined else (beneficiario_id if beneficiario_id is defined else '') }}"
                                          data-cliente-nome="{{ nome_cliente | e }}"
@@ -1808,127 +1811,6 @@ function criarElementoLinhaComanda(nome, profissional, valor, quantidade = 1) {
 // Inicialização segura no escopo global
 window.subtotalConsumoBase = window.subtotalConsumoBase || 0;
 
-function prepararEExibirModalComanda(agendamentoId) {
-    const urlApi = `/agenda/api/agendamento/${agendamentoId}/comanda-detalhes`;
-
-    fetch(urlApi)
-        .then(res => {
-            if (!res.ok) {
-                throw new Error(`Erro HTTP ${res.status} ao consultar a API.`);
-            }
-            return res.json();
-        })
-        .then(data => {
-            if (!data.sucesso) {
-                alert(data.mensagem || 'Erro ao carregar detalhes da comanda.');
-                return;
-            }
-
-            console.log("Dados recebidos da Comanda:", data);
-
-            // 1. Preenche IDs ocultos
-            const elAgendId = document.getElementById('modal-finalizar-agendamento-id');
-            if (elAgendId) elAgendId.value = data.agendamento_id || '';
-
-            const elCobrancaId = document.getElementById('modal-finalizar-cobranca-id');
-            if (elCobrancaId) elCobrancaId.value = data.cobranca_id || '';
-
-            // 2. Preenche Nome do Cliente
-            const elCliente = document.getElementById('lblComandaClienteNome');
-            if (elCliente && data.cliente) {
-                elCliente.innerText = data.cliente.nome || 'Cliente Presencial';
-            }
-
-            // 3. Renderiza Serviços Prestados
-            const containerServicos = document.getElementById('containerListaServicosComanda');
-            if (containerServicos) {
-                let htmlServicos = '';
-                if (data.servicos && data.servicos.length > 0) {
-                    data.servicos.forEach(s => {
-                        const valServico = parseFloat(s.valor || s.preco || 0) || 0;
-                        htmlServicos += `
-                            <div class="list-group-item d-flex justify-content-between align-items-center py-2 px-3 border-bottom">
-                                <div>
-                                    <span class="fw-semibold text-dark d-block">${s.servico || 'Serviço'}</span>
-                                    <small class="text-muted"><i class="bi bi-person me-1"></i>${s.profissional || '-'}</small>
-                                </div>
-                                <span class="fw-bold text-dark">R$ ${valServico.toFixed(2).replace('.', ',')}</span>
-                            </div>`;
-                    });
-                }
-                containerServicos.innerHTML = htmlServicos || '<p class="text-muted small p-3 m-0">Nenhum serviço registrado.</p>';
-            }
-
-            // 4. Renderiza Produtos
-            const containerProdutos = document.getElementById('containerListaProdutosComanda');
-            if (containerProdutos) {
-                let htmlProdutos = '';
-                if (data.produtos && data.produtos.length > 0) {
-                    data.produtos.forEach(p => {
-                        const valUnit = parseFloat(
-                            p.preco_unitario !== undefined && p.preco_unitario !== null ? p.preco_unitario :
-                            (p.valor_unitario !== undefined && p.valor_unitario !== null ? p.valor_unitario :
-                            (p.preco !== undefined ? p.preco : (p.valor || 0)))
-                        ) || 0;
-
-                        const qtd = parseInt(p.quantidade || 1, 10);
-                        const valTotal = parseFloat(
-                            p.valor_total !== undefined && p.valor_total !== null ? p.valor_total : (qtd * valUnit)
-                        ) || 0;
-
-                        htmlProdutos += `
-                            <div class="list-group-item d-flex justify-content-between align-items-center py-2 px-3 border-bottom">
-                                <div>
-                                    <span class="fw-semibold text-dark d-block">${p.nome || 'Produto'}</span>
-                                    <small class="text-muted">${qtd}x R$ ${valUnit.toFixed(2).replace('.', ',')}</small>
-                                </div>
-                                <span class="fw-bold text-dark">R$ ${valTotal.toFixed(2).replace('.', ',')}</span>
-                            </div>`;
-                    });
-                }
-                containerProdutos.innerHTML = htmlProdutos || '<p class="text-muted small p-3 m-0">Nenhum produto consumido.</p>';
-            }
-
-            // 5. Atualiza Subtotais e Totais
-            const totalServicos = (data.totais && data.totais.servicos !== undefined) ? parseFloat(data.totais.servicos) || 0 : 0;
-            const totalProdutos = (data.totais && data.totais.produtos !== undefined) ? parseFloat(data.totais.produtos) || 0 : 0;
-            const totalGeral = (data.totais && data.totais.geral !== undefined) ? parseFloat(data.totais.geral) || 0 : (totalServicos + totalProdutos);
-
-            const elSubtotalServicos = document.getElementById('lblSubtotalServicos');
-            if (elSubtotalServicos) elSubtotalServicos.innerText = `R$ ${totalServicos.toFixed(2).replace('.', ',')}`;
-
-            const elSubtotalProdutos = document.getElementById('lblSubtotalProdutos');
-            if (elSubtotalProdutos) elSubtotalProdutos.innerText = `R$ ${totalProdutos.toFixed(2).replace('.', ',')}`;
-
-            const elSubtotalConsumo = document.getElementById('lblSubtotalConsumoTotal');
-            if (elSubtotalConsumo) {
-                elSubtotalConsumo.setAttribute('data-subtotal-base', totalGeral.toString());
-                elSubtotalConsumo.innerText = `R$ ${totalGeral.toFixed(2).replace('.', ',')}`;
-            }
-
-            window.subtotalConsumoBase = totalGeral;
-
-            const elTotalGeral = document.getElementById('lblValorTotalGeralComanda');
-            if (elTotalGeral) elTotalGeral.innerText = `R$ ${totalGeral.toFixed(2).replace('.', ',')}`;
-
-            const inputValorPago = document.getElementById('modal-finalizar-valor-pago');
-            if (inputValorPago) {
-                inputValorPago.value = totalGeral.toFixed(2);
-            }
-
-            // 6. Exibe a Modal
-            const modalEl = document.getElementById('modalFinalizarAtendimento');
-            if (modalEl) {
-                const modalInstance = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
-                modalInstance.show();
-            }
-        })
-        .catch(err => {
-            console.error('Erro ao preparar comanda:', err);
-            alert('Não foi possível carregar os detalhes da comanda.');
-        });
-}
-
 // Restaura o estado original dos botões e campos ao fechar o modal (previne o loader infinito)
 document.addEventListener('DOMContentLoaded', function () {
     const modalFinalizarEl = document.getElementById('modalFinalizarAtendimento');
@@ -1966,11 +1848,13 @@ function obterEmpresaIdContexto() {
  * Abre o Prontuário do Cliente/Beneficiário via Duplo Clique (Blindada contra elementos HTML)
  * @param {number|HTMLElement} clienteIdOrElement - ID do Titular ou o próprio elemento HTML (this)
  * @param {number|null} beneficiarioId - ID do Beneficiário (opcional)
- * @param {Object} atendimentoAtual - Dados do agendamento atual (serviço, hora, valor)
+ * @param {Object} atendimentoAtual - Dados do agendamento atual (serviço, hora, valor, empresa_id, agendamento_id)
  */
 function abrirModalDetalhesCliente(clienteIdOrElement, beneficiarioId = null, atendimentoAtual = {}) {
     let clienteId = clienteIdOrElement;
     let ehAvulso = false;
+    let empresaId = atendimentoAtual.empresa_id || atendimentoAtual.empresaId || null;
+    let agendamentoId = atendimentoAtual.agendamento_id || atendimentoAtual.agendamentoId || null;
 
     // Se passou o elemento HTML (this), verifica se é avulso e extrai os data- attributes
     if (clienteIdOrElement instanceof HTMLElement) {
@@ -1986,16 +1870,34 @@ function abrirModalDetalhesCliente(clienteIdOrElement, beneficiarioId = null, at
             ''
         ).trim();
 
-        beneficiarioId = beneficiarioId || clienteIdOrElement.dataset.beneficiarioId || null;
+        beneficiarioId = beneficiarioId || clienteIdOrElement.dataset.beneficiarioId || (cardPai && cardPai.dataset.beneficiarioId) || null;
+
+        empresaId = (
+            empresaId ||
+            clienteIdOrElement.dataset.empresaId ||
+            (cardPai && cardPai.dataset.empresaId) ||
+            window.EMPRESA_ID_ATUAL ||
+            null
+        );
+
+        agendamentoId = (
+            agendamentoId ||
+            clienteIdOrElement.dataset.agendamentoId ||
+            (cardPai && cardPai.dataset.agendamentoId) ||
+            null
+        );
 
         // Aproveita para capturar os dados do atendimento atual diretamente do card visual
         atendimentoAtual = {
-            servico: atendimentoAtual.servico || clienteIdOrElement.dataset.servico,
-            hora: atendimentoAtual.hora || clienteIdOrElement.dataset.hora,
-            valor: atendimentoAtual.valor || clienteIdOrElement.dataset.valor
+            servico: atendimentoAtual.servico || clienteIdOrElement.dataset.servico || (cardPai && cardPai.dataset.servico),
+            hora: atendimentoAtual.hora || clienteIdOrElement.dataset.hora || (cardPai && cardPai.dataset.hora),
+            valor: atendimentoAtual.valor || clienteIdOrElement.dataset.valor || (cardPai && cardPai.dataset.valor),
+            empresa_id: empresaId,
+            agendamento_id: agendamentoId
         };
     } else if (typeof clienteId === 'string') {
         clienteId = clienteId.trim();
+        empresaId = empresaId || window.EMPRESA_ID_ATUAL || null;
     }
 
     // Intercepta agendamento avulso ou ausência de ID de cliente antes de abrir o prontuário
@@ -2023,8 +1925,19 @@ function abrirModalDetalhesCliente(clienteIdOrElement, beneficiarioId = null, at
     document.getElementById('modalClienteEmpresaHora').innerText = atendimentoAtual.hora || '--:--';
     document.getElementById('modalClienteEmpresaValor').innerText = atendimentoAtual.valor || 'R$ 0,00';
 
-    // Chamada AJAX ao Endpoint Flask
-    const url = `/agenda/api/prontuario/cliente?cliente_id=${clienteId}` + (beneficiarioId ? `&beneficiario_id=${beneficiarioId}` : '');
+    // Chamada AJAX ao Endpoint Flask com escopo de empresa e agendamento atual
+    const params = new URLSearchParams({ cliente_id: clienteId });
+    if (beneficiarioId && !['undefined', 'None', 'null', ''].includes(String(beneficiarioId).trim())) {
+        params.set('beneficiario_id', String(beneficiarioId).trim());
+    }
+    if (empresaId && !['undefined', 'None', 'null', ''].includes(String(empresaId).trim())) {
+        params.set('empresa_id', String(empresaId).trim());
+    }
+    if (agendamentoId && !['undefined', 'None', 'null', ''].includes(String(agendamentoId).trim())) {
+        params.set('agendamento_id', String(agendamentoId).trim());
+    }
+
+    const url = `/agenda/api/prontuario/cliente?${params.toString()}`;
 
     fetch(url)
         .then(response => response.json())
@@ -2122,7 +2035,6 @@ function abrirModalDetalhesCliente(clienteIdOrElement, beneficiarioId = null, at
                     wrapperGen.classList.remove('d-none');
                 }
             } else {
-                // Oculta os campos extras caso seja beneficiário humano (que não possui estado civil ou gênero cadastrado)
                 if (wrapperEC) wrapperEC.classList.add('d-none');
                 if (wrapperGen) wrapperGen.classList.add('d-none');
             }
@@ -3367,7 +3279,10 @@ function submeterConclusaoItemCadeira() {
 }
 
 function prepararEExibirModalComanda(agendamentoId) {
-    const urlApi = `/agenda/api/agendamento/${agendamentoId}/comanda-detalhes`;
+    const urlApi = `/agenda/api/agendamento/${encodeURIComponent(agendamentoId)}/comanda-detalhes`;
+
+    const formatarMoeda = (valor) =>
+        `R$ ${(parseFloat(valor) || 0).toFixed(2).replace('.', ',')}`;
 
     fetch(urlApi)
         .then(res => {
@@ -3382,8 +3297,6 @@ function prepararEExibirModalComanda(agendamentoId) {
                 return;
             }
 
-            console.log("Dados recebidos da Comanda:", data);
-
             // 1. Preenche IDs ocultos
             const elAgendId = document.getElementById('modal-finalizar-agendamento-id');
             if (elAgendId) elAgendId.value = data.agendamento_id || '';
@@ -3391,94 +3304,118 @@ function prepararEExibirModalComanda(agendamentoId) {
             const elCobrancaId = document.getElementById('modal-finalizar-cobranca-id');
             if (elCobrancaId) elCobrancaId.value = data.cobranca_id || '';
 
-            // 2. Preenche Nome do Cliente (ID do seu HTML: lblComandaClienteNome)
+            const elCpfHash = document.getElementById('modal-finalizar-cpfhash');
+            if (elCpfHash) elCpfHash.value = data.cpf_hash || (data.cliente && data.cliente.cpf_hash) || '';
+
+            // 2. Preenche Nome do Cliente e badge de unificação (se aplicável)
             const elCliente = document.getElementById('lblComandaClienteNome');
-            if (elCliente && data.cliente) {
-                elCliente.innerText = data.cliente.nome || 'Cliente Presencial';
+            if (elCliente) {
+                elCliente.innerText = (data.cliente && data.cliente.nome) || 'Cliente Presencial';
             }
 
-            // 3. Renderiza Serviços Prestados (ID do seu HTML: containerListaServicosComanda)
+            const boxUnificacao = document.getElementById('boxStatusUnificacaoCpf');
+            if (boxUnificacao) {
+                boxUnificacao.classList.toggle('d-none', !data.consumo_unificado_cpf);
+            }
+
+            // 3. Renderiza Serviços Prestados
             const containerServicos = document.getElementById('containerListaServicosComanda');
             if (containerServicos) {
-                let htmlServicos = '';
-                if (data.servicos && data.servicos.length > 0) {
-                    data.servicos.forEach(s => {
-                        const valServico = parseFloat(s.valor || s.preco || 0) || 0;
-                        htmlServicos += `
+                if (Array.isArray(data.servicos) && data.servicos.length > 0) {
+                    containerServicos.innerHTML = data.servicos.map(s => {
+                        const valServico = parseFloat(s.valor ?? s.preco ?? 0) || 0;
+                        return `
                             <div class="list-group-item d-flex justify-content-between align-items-center py-2 px-3 border-bottom">
                                 <div>
                                     <span class="fw-semibold text-dark d-block">${s.servico || 'Serviço'}</span>
                                     <small class="text-muted"><i class="bi bi-person me-1"></i>${s.profissional || '-'}</small>
                                 </div>
-                                <span class="fw-bold text-dark">R$ ${valServico.toFixed(2).replace('.', ',')}</span>
+                                <span class="fw-bold text-dark">${formatarMoeda(valServico)}</span>
                             </div>`;
-                    });
+                    }).join('');
+                } else {
+                    containerServicos.innerHTML = '<p class="text-muted small p-3 m-0">Nenhum serviço registrado.</p>';
                 }
-                containerServicos.innerHTML = htmlServicos || '<p class="text-muted small p-3 m-0">Nenhum serviço registrado.</p>';
             }
 
-            // 4. Renderiza Produtos (ID do seu HTML: containerListaProdutosComanda)
+            // 4. Renderiza Produtos (prioriza preco_unitario com fallbacks)
             const containerProdutos = document.getElementById('containerListaProdutosComanda');
             if (containerProdutos) {
-                let htmlProdutos = '';
-                if (data.produtos && data.produtos.length > 0) {
-                    data.produtos.forEach(p => {
-                        // CORREÇÃO: Busca por preco_unitario (padrão da API), com fallbacks para valor_unitario, preco e valor
-                        const valUnit = parseFloat(
-                            p.preco_unitario !== undefined && p.preco_unitario !== null ? p.preco_unitario :
-                            (p.valor_unitario !== undefined && p.valor_unitario !== null ? p.valor_unitario :
-                            (p.preco !== undefined ? p.preco : (p.valor || 0)))
-                        ) || 0;
+                if (Array.isArray(data.produtos) && data.produtos.length > 0) {
+                    containerProdutos.innerHTML = data.produtos.map(p => {
+                        const rawUnit = p.preco_unitario ?? p.valor_unitario ?? p.preco ?? p.valor ?? 0;
+                        const valUnit = parseFloat(rawUnit) || 0;
+                        const qtd = parseInt(p.quantidade ?? 1, 10) || 1;
+                        const valTotal = parseFloat(p.valor_total ?? (qtd * valUnit)) || 0;
 
-                        const qtd = parseInt(p.quantidade || 1, 10);
-                        const valTotal = parseFloat(
-                            p.valor_total !== undefined && p.valor_total !== null ? p.valor_total : (qtd * valUnit)
-                        ) || 0;
-
-                        htmlProdutos += `
+                        return `
                             <div class="list-group-item d-flex justify-content-between align-items-center py-2 px-3 border-bottom">
                                 <div>
                                     <span class="fw-semibold text-dark d-block">${p.nome || 'Produto'}</span>
-                                    <small class="text-muted">${qtd}x R$ ${valUnit.toFixed(2).replace('.', ',')}</small>
+                                    <small class="text-muted">${qtd}x ${formatarMoeda(valUnit)}</small>
                                 </div>
-                                <span class="fw-bold text-dark">R$ ${valTotal.toFixed(2).replace('.', ',')}</span>
+                                <span class="fw-bold text-dark">${formatarMoeda(valTotal)}</span>
                             </div>`;
-                    });
+                    }).join('');
+                } else {
+                    containerProdutos.innerHTML = '<p class="text-muted small p-3 m-0">Nenhum produto consumido.</p>';
                 }
-                containerProdutos.innerHTML = htmlProdutos || '<p class="text-muted small p-3 m-0">Nenhum produto consumido.</p>';
             }
 
-            // 5. Atualiza Subtotais e Totais do HTML
-            const totalServicos = (data.totais && data.totais.servicos !== undefined) ? parseFloat(data.totais.servicos) || 0 : 0;
-            const totalProdutos = (data.totais && data.totais.produtos !== undefined) ? parseFloat(data.totais.produtos) || 0 : 0;
-            const totalGeral = (data.totais && data.totais.geral !== undefined) ? parseFloat(data.totais.geral) || 0 : (totalServicos + totalProdutos);
+            // 5. Atualiza Subtotais, Base e Totais
+            const totais = data.totais || {};
+            const totalServicos = parseFloat(totais.servicos ?? 0) || 0;
+            const totalProdutos = parseFloat(totais.produtos ?? 0) || 0;
+            const totalGeral = parseFloat(totais.geral ?? (totalServicos + totalProdutos)) || 0;
 
-            // Subtotal Serviços (ID: lblSubtotalServicos)
             const elSubtotalServicos = document.getElementById('lblSubtotalServicos');
-            if (elSubtotalServicos) elSubtotalServicos.innerText = `R$ ${totalServicos.toFixed(2).replace('.', ',')}`;
+            if (elSubtotalServicos) elSubtotalServicos.innerText = formatarMoeda(totalServicos);
 
-            // Subtotal Produtos (ID: lblSubtotalProdutos)
             const elSubtotalProdutos = document.getElementById('lblSubtotalProdutos');
-            if (elSubtotalProdutos) elSubtotalProdutos.innerText = `R$ ${totalProdutos.toFixed(2).replace('.', ',')}`;
+            if (elSubtotalProdutos) elSubtotalProdutos.innerText = formatarMoeda(totalProdutos);
 
-            // Subtotal Consumido Total (ID: lblSubtotalConsumoTotal)
             const elSubtotalConsumo = document.getElementById('lblSubtotalConsumoTotal');
-            if (elSubtotalConsumo) elSubtotalConsumo.innerText = `R$ ${totalGeral.toFixed(2).replace('.', ',')}`;
+            if (elSubtotalConsumo) {
+                elSubtotalConsumo.setAttribute('data-subtotal-base', String(totalGeral));
+                elSubtotalConsumo.innerText = formatarMoeda(totalGeral);
+            }
 
-            // Total da Comanda (ID: lblValorTotalGeralComanda)
-            const elTotalGeral = document.getElementById('lblValorTotalGeralComanda');
-            if (elTotalGeral) elTotalGeral.innerText = `R$ ${totalGeral.toFixed(2).replace('.', ',')}`;
+            window.subtotalConsumoBase = totalGeral;
 
-            // Input Valor Recebido (ID: modal-finalizar-valor-pago)
+            // Reseta desconto, acréscimo e flag de edição manual do valor recebido
+            const inputDesconto = document.getElementById('modal-finalizar-desconto');
+            const inputAcrescimo = document.getElementById('modal-finalizar-acrescimo');
             const inputValorPago = document.getElementById('modal-finalizar-valor-pago');
+            const inputObs = document.getElementById('modal-finalizar-observacao');
+
+            if (inputDesconto) inputDesconto.value = '';
+            if (inputAcrescimo) inputAcrescimo.value = '';
+            if (inputObs) inputObs.value = '';
             if (inputValorPago) {
+                delete inputValorPago.dataset.editado;
                 inputValorPago.value = totalGeral.toFixed(2);
+            }
+
+            if (window.ComandaController) {
+                window.ComandaController.subtotalServicos = totalServicos;
+                window.ComandaController.subtotalProdutos = totalProdutos;
+                window.ComandaController.subtotalConsumo = totalGeral;
+                window.ComandaController.totalLiquido = totalGeral;
+            }
+
+            const elTotalGeral = document.getElementById('lblValorTotalGeralComanda');
+            if (elTotalGeral) elTotalGeral.innerText = formatarMoeda(totalGeral);
+
+            if (typeof recalcularTotaisComanda === 'function') {
+                recalcularTotaisComanda();
+            } else if (window.ComandaController && typeof window.ComandaController.atualizarTroco === 'function') {
+                window.ComandaController.atualizarTroco();
             }
 
             // 6. Exibe a Modal
             const modalEl = document.getElementById('modalFinalizarAtendimento');
-            if (modalEl) {
-                const modalInstance = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
                 modalInstance.show();
             }
         })
@@ -4112,7 +4049,7 @@ document.getElementById('formAgendamentoBalcao')?.addEventListener('submit', fun
         alert('Selecione ao menos um serviço antes de confirmar o agendamento.');
     }
 });
-</script>'
+</script>
 
 {% endblock %}
 
