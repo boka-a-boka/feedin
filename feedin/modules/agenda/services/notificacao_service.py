@@ -370,10 +370,28 @@ class AghNotificacaoService:
         """
         Ponto único de envio de mensageria (WhatsApp/SMS) delegando ao WhatsappService.
         """
-        try:
-            from feedin.services.whatsapp_service import WhatsappService
-        except ImportError:
-            from whatsapp_service import WhatsappService
+        WhatsappService = None
+        for caminho in (
+                "feedin.modules.agenda.services.whatsapp_service",
+                "feedin.services.whatsapp_service",
+                "whatsapp_service",
+        ):
+            try:
+                modulo = __import__(caminho, fromlist=["WhatsappService"])
+                WhatsappService = getattr(modulo, "WhatsappService", None)
+                if WhatsappService is not None:
+                    break
+            except ImportError:
+                continue
+
+        if WhatsappService is None:
+            logger.error(
+                "[GATEWAY ERRO] Falha ao enviar por %s para %s: WhatsappService não encontrado em feedin.modules.agenda.services.whatsapp_service",
+                tipo,
+                numero,
+            )
+            return False
+
         return WhatsappService.enviar_texto(app, tipo, numero, mensagem)
 
     @staticmethod
