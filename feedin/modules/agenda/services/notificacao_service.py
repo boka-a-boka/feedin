@@ -329,8 +329,12 @@ class AghNotificacaoService:
 
     @staticmethod
     def _enviar_email_smtp(app, email_destino: str, assunto: str, mensagem: str) -> bool:
+        from email.header import Header
+        from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+
         smtp_server = app.config.get('MAIL_SERVER', 'smtp.gmail.com')
-        smtp_port = app.config.get('MAIL_PORT', 587)
+        smtp_port = int(app.config.get('MAIL_PORT', 587))
         smtp_user = app.config.get('MAIL_USERNAME')
         smtp_pass = app.config.get('MAIL_PASSWORD')
         sender_email = app.config.get('MAIL_DEFAULT_SENDER', smtp_user)
@@ -342,13 +346,13 @@ class AghNotificacaoService:
         msg = MIMEMultipart()
         msg['From'] = sender_email
         msg['To'] = email_destino
-        msg['Subject'] = assunto
-        msg.attach(MIMEText(mensagem, 'plain', 'utf-8'))
+        msg['Subject'] = Header(assunto or '', 'utf-8')
+        msg.attach(MIMEText(mensagem or '', 'plain', 'utf-8'))
 
         with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
             server.starttls()
             server.login(smtp_user, smtp_pass)
-            server.sendmail(sender_email, email_destino, msg.as_string())
+            server.send_message(msg)
 
         logger.info(f"📧 [E-MAIL ENVIADO] Sucesso para {email_destino}")
         return True
