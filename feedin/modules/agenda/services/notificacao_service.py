@@ -14,7 +14,6 @@ from email.mime.multipart import MIMEMultipart
 from flask import current_app
 
 from feedin import database as db
-from feedin.modules.auth.models import ModCadastroCliente, ModFilaAtivacaoCliente
 from feedin.modules.agenda.models import AghNotificacao, AghAgendamento
 from feedin.modules.empresa.models import (
     ClienteBeneficiario,
@@ -51,7 +50,12 @@ def _normalizar_destino_mensageria(canal: str, destino: Optional[str]) -> Option
     return valor
 
 
-def _resolver_cliente_cadastro(cliente_id_or_obj: Any) -> Optional[ModCadastroCliente]:
+from typing import Any, Optional
+import uuid
+from feedin import database as db
+
+
+def _resolver_cliente_cadastro(cliente_id_or_obj: Any) -> Optional[Any]:
     """
     Resolve o registro de `ModCadastroCliente` aceitando:
     - instância de `ModCadastroCliente`
@@ -60,6 +64,8 @@ def _resolver_cliente_cadastro(cliente_id_or_obj: Any) -> Optional[ModCadastroCl
     """
     if not cliente_id_or_obj:
         return None
+
+    from feedin.modules.auth.models import ModCadastroCliente
 
     if isinstance(cliente_id_or_obj, ModCadastroCliente):
         return cliente_id_or_obj
@@ -70,7 +76,7 @@ def _resolver_cliente_cadastro(cliente_id_or_obj: Any) -> Optional[ModCadastroCl
 
     try:
         uuid_obj = uuid.UUID(val_str)
-        cliente = ModCadastroCliente.query.filter_by(id=str(uuid_obj)).first()
+        cliente = db.session.get(ModCadastroCliente, str(uuid_obj))
         if cliente:
             return cliente
         return ModCadastroCliente.query.filter_by(usuario_id=str(uuid_obj)).first()
@@ -109,6 +115,8 @@ def _resolver_usuario_uuid(cliente_id_or_obj: Any) -> Optional[str]:
     """
     if not cliente_id_or_obj:
         return None
+
+    from feedin.modules.auth.models import ModCadastroCliente
 
     if isinstance(cliente_id_or_obj, ModCadastroCliente):
         if getattr(cliente_id_or_obj, 'usuario_id', None) is not None:
