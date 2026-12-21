@@ -70,7 +70,7 @@ from feedin.modules.agenda.models import (
     AghAgendamento, AghAgendamentoItem, AghServico, AghAgendamentoRascunho, AghAgendamentoRascunhoItem,
     AghNotificacao,  AghConfiguracaoAgenda, AghAgendamentoEncerramento, AghHistoricoPresenca,
     AghSolicitacaoReagendamento, AghCancelamento, AghReordenacaoSolicitada,
-    AghOcorrenciaCliente, AghNotificacaoService
+    AghOcorrenciaCliente
 )
 
 from feedin.modules.estoque.models import (ProdutoCatalogo, EntradaEstoqueItem,)

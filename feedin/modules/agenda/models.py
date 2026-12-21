@@ -14,10 +14,6 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from flask import current_app
 
-from feedin.modules.agenda.services.notificacao_service import AghNotificacaoService
-
-__all__ = ["AghNotificacaoService"]
-
 logger = logging.getLogger(__name__)
 
 # Fuso horário padrão do sistema
