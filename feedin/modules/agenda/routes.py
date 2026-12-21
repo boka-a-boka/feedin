@@ -8785,63 +8785,72 @@ def encerrar_clique():
             db.session.rollback()
             raise e
 
-        # =========================================================================
-        # 5. NOTIFICAÇÕES E DISPATCHER
-        # =========================================================================
-        if agendamento.cliente_id:
-            # A) NOTIFICAÇÃO 1: Comprovante de Pagamento
-            try:
-                link_comprovante = url_for(
-                    'agenda.visualizar_comprovante',
-                    agendamento_id=agendamento.id,
-                    _external=True
-                )
+            # =========================================================================
+            # 5. NOTIFICAÇÕES E DISPATCHER
+            # =========================================================================
+            if agendamento.cliente_id:
+                try:
+                    from feedin.modules.agenda.services.notificacao_service import AghNotificacaoService
+                except Exception as err_imp:
+                    logger.error(f"⚠️ Falha ao importar AghNotificacaoService: {str(err_imp)}")
+                    AghNotificacaoService = None
 
-                lista_itens_str = "\n".join(itens_discriminados) if itens_discriminados else "• Atendimento Geral"
+                if AghNotificacaoService is not None:
+                    # A) NOTIFICAÇÃO 1: Comprovante de Pagamento
+                    try:
+                        link_comprovante = url_for(
+                            'agenda.visualizar_comprovante',
+                            agendamento_id=agendamento.id,
+                            _external=True
+                        )
 
-                msg_comprovante = (
-                    f"Recebemos o pagamento de R$ {valor_final:.2f} ({forma_pagto}).\n\n"
-                    f"📋 **Serviços/Itens Discriminados:**\n"
-                    f"{lista_itens_str}"
-                )
+                        lista_itens_str = "\n".join(
+                            itens_discriminados) if itens_discriminados else "• Atendimento Geral"
 
-                AghNotificacaoService.criar_notificacao(
-                    empresa_id=int(empresa_id),
-                    destinatario_id=agendamento.cliente_id,
-                    papel_destinatario='cliente',
-                    agendamento_id=agendamento.id,
-                    titulo="🧾 Comprovante de Pagamento Disponível",
-                    mensagem=msg_comprovante,
-                    tipo_evento="liquidacao_comprovante",
-                    nivel="info",
-                    payload_extra={'link_comprovante': link_comprovante, 'valor_pago': float(valor_final)}
-                )
-            except Exception as err_notif:
-                logger.error(f"⚠️ Erro ao disparar notificação in-app do comprovante: {str(err_notif)}")
+                        msg_comprovante = (
+                            f"Recebemos o pagamento de R$ {valor_final:.2f} ({forma_pagto}).\n\n"
+                            f"📋 **Serviços/Itens Discriminados:**\n"
+                            f"{lista_itens_str}"
+                        )
 
-            # B) NOTIFICAÇÃO 2: Solicitação de Avaliação (Gatilho para o Modal Estilo Uber)
-            try:
-                msg_avaliacao = "Sua opinião é muito importante para nós! Como foi sua experiência nesse atendimento?"
-                link_avaliacao = url_for('agenda.index_cliente', _external=True)
+                        AghNotificacaoService.criar_notificacao(
+                            empresa_id=int(empresa_id),
+                            destinatario_id=agendamento.cliente_id,
+                            papel_destinatario='cliente',
+                            agendamento_id=agendamento.id,
+                            titulo="🧾 Comprovante de Pagamento Disponível",
+                            mensagem=msg_comprovante,
+                            tipo_evento="liquidacao_comprovante",
+                            nivel="info",
+                            payload_extra={'link_comprovante': link_comprovante, 'valor_pago': float(valor_final)}
+                        )
+                    except Exception as err_notif:
+                        logger.error(f"⚠️ Erro ao disparar notificação in-app do comprovante: {str(err_notif)}")
 
-                AghNotificacaoService.criar_notificacao(
-                    empresa_id=int(empresa_id),
-                    destinatario_id=agendamento.cliente_id,
-                    papel_destinatario='cliente',
-                    agendamento_id=agendamento.id,
-                    titulo="⭐ Avalie seu Atendimento",
-                    mensagem=msg_avaliacao,
-                    tipo_evento="solicitacao_avaliacao",
-                    nivel="info",
-                    payload_extra={
-                        'agendamento_id': agendamento.id,
-                        'link_avaliacao': link_avaliacao
-                    }
-                )
-                logger.info(f"⭐ Notificação de avaliação registrada com sucesso para o Agendamento #{agendamento.id}")
+                    # B) NOTIFICAÇÃO 2: Solicitação de Avaliação (Gatilho para o Modal Estilo Uber)
+                    try:
+                        msg_avaliacao = "Sua opinião é muito importante para nós! Como foi sua experiência nesse atendimento?"
+                        link_avaliacao = url_for('agenda.dashboard_cliente', _external=True)
 
-            except Exception as err_rating_notif:
-                logger.error(f"⚠️ Erro ao disparar notificação in-app de avaliação: {str(err_rating_notif)}")
+                        AghNotificacaoService.criar_notificacao(
+                            empresa_id=int(empresa_id),
+                            destinatario_id=agendamento.cliente_id,
+                            papel_destinatario='cliente',
+                            agendamento_id=agendamento.id,
+                            titulo="⭐ Avalie seu Atendimento",
+                            mensagem=msg_avaliacao,
+                            tipo_evento="solicitacao_avaliacao",
+                            nivel="info",
+                            payload_extra={
+                                'agendamento_id': agendamento.id,
+                                'link_avaliacao': link_avaliacao
+                            }
+                        )
+                        logger.info(
+                            f"⭐ Notificação de avaliação registrada com sucesso para o Agendamento #{agendamento.id}")
+
+                    except Exception as err_rating_notif:
+                        logger.error(f"⚠️ Erro ao disparar notificação in-app de avaliação: {str(err_rating_notif)}")
 
         # Dispatcher do WhatsApp para Comprovante
         try:
