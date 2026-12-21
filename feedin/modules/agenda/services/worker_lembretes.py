@@ -27,7 +27,7 @@ def _para_utc_naive(dt: datetime) -> datetime:
 def buscar_agendamentos_na_janela(horas_antecedencia: int, agora_utc_naive: datetime):
     """
     Calcula a janela de tempo esperada [alvo - tolerancia, alvo + tolerancia]
-    e busca os agendamentos ativos que recaem nesse intervalo.
+    e busca os agendamentos ativos vinculados a cliente (UUID CHAR(36)).
     """
     alvo = agora_utc_naive + timedelta(hours=horas_antecedencia)
     inicio_janela = alvo - timedelta(minutes=TOLERANCIA_MINUTOS)
@@ -36,7 +36,8 @@ def buscar_agendamentos_na_janela(horas_antecedencia: int, agora_utc_naive: date
     query = AghAgendamento.query.filter(
         AghAgendamento.data_hora_inicio >= inicio_janela,
         AghAgendamento.data_hora_inicio <= fim_janela,
-        AghAgendamento.status.in_(["confirmado", "agendado"])
+        AghAgendamento.status.in_(["confirmado", "agendado"]),
+        AghAgendamento.cliente_id.isnot(None),
     )
 
     return query.all()
@@ -88,6 +89,15 @@ def processar_varredura_lembretes():
         )
 
         for agendamento in agendamentos:
+            cliente_uuid = (getattr(agendamento, "cliente_id", None) or "").strip()
+            if len(cliente_uuid) != 36:
+                logger.debug(
+                    "[WORKER LEMBRETES] Agendamento #%s ignorado no marco '%s' (avulso/sem UUID CHAR(36)).",
+                    getattr(agendamento, "id", "N/A"),
+                    marco,
+                )
+                continue
+
             estatisticas["processados"] += 1
 
             try:
@@ -116,7 +126,7 @@ def processar_varredura_lembretes():
 
                 sucesso = disparar_mensagem_cliente(
                     agendamento_id=agendamento.id,
-                    cliente_id=agendamento.cliente_id,
+                    cliente_id=cliente_uuid,
                     marco_gatilho=marco,
                     dados_interpolacao=dados_interpolacao,
                     empresa_id=agendamento.empresa_id,

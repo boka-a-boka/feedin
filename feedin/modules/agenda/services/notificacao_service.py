@@ -551,8 +551,8 @@ def disparar_mensagem_cliente(
     4. Envia via Gateway real e atualiza o log.
     """
     cliente_uuid = _resolver_cliente_uuid(cliente_id)
-    uuid_notificacao = _resolver_usuario_uuid(cliente_id)
-    canal, destinatario = resolver_canal_preferencial(cliente_id)
+    canal, destinatario = resolver_canal_preferencial(cliente_uuid or cliente_id)
+    uuid_notificacao = _resolver_usuario_uuid(cliente_uuid or cliente_id)
 
     if not cliente_uuid or not canal or not destinatario:
         logger.warning(
