@@ -5,7 +5,10 @@ import smtplib
 import logging
 from zoneinfo import ZoneInfo
 from datetime import datetime
-from typing import Tuple, Optional, Any, Dict
+from typing import TYPE_CHECKING, Tuple, Optional, Any, Dict
+
+if TYPE_CHECKING:
+    from feedin.modules.agenda.models import AghAgendamento, AghNotificacao
 
 import requests
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +34,11 @@ TZ_BRASIL = ZoneInfo('America/Sao_Paulo')
 # =========================================================================
 # 🛠️ HELPERS INTERNOS DE IDENTIDADE E CONTATO
 # =========================================================================
+
+def _modelos_agenda():
+    from feedin.modules.agenda.models import AghAgendamento, AghNotificacao
+    return AghAgendamento, AghNotificacao
+
 def _normalizar_destino_mensageria(canal: str, destino: Optional[str]) -> Optional[str]:
     if not destino:
         return None
