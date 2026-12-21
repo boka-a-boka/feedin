@@ -811,6 +811,7 @@ def _notificar_cliente_impactado(
         canal, destino = resolver_canal_preferencial(cliente_id)
     else:
         # Fallback para agendamento avulso sem conta vinculada
+        from feedin.modules.auth.models import ModFilaAtivacaoCliente
         canal, destino = None, None
         fila = ModFilaAtivacaoCliente.query.filter_by(agendamento_id=agendamento.id).first()
         if fila and getattr(fila, 'whatsapp', None):
