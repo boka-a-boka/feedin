@@ -1,3 +1,4 @@
+import re
 import uuid
 import threading
 import smtplib
@@ -6,6 +7,7 @@ from zoneinfo import ZoneInfo
 from datetime import datetime
 from typing import Tuple, Optional, Any, Dict
 
+import requests
 from sqlalchemy.exc import IntegrityError
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -28,30 +30,102 @@ TZ_BRASIL = ZoneInfo('America/Sao_Paulo')
 
 
 # =========================================================================
-# 🛠️ HELPER INTERNO DE IDENTIDADE (COMPATIBILIDADE UUID)
+# 🛠️ HELPERS INTERNOS DE IDENTIDADE E CONTATO
 # =========================================================================
-def _resolver_usuario_uuid(cliente_id_or_obj: Any) -> Optional[str]:
+def _normalizar_destino_mensageria(canal: str, destino: Optional[str]) -> Optional[str]:
+    if not destino:
+        return None
+    valor = str(destino).strip()
+    if not valor:
+        return None
+
+    if canal in ('whatsapp', 'sms'):
+        digitos = re.sub(r'\D+', '', valor)
+        if not digitos:
+            return None
+        # Normaliza números brasileiros sem DDI (10 ou 11 dígitos) para 55 + DDD + número
+        if len(digitos) in (10, 11) and not digitos.startswith('55'):
+            digitos = f"55{digitos}"
+        return digitos
+
+    return valor
+
+
+def _resolver_cliente_cadastro(cliente_id_or_obj: Any) -> Optional[ModCadastroCliente]:
     """
-    Garante a recuperação estrita do UUID (usuario_id) do cliente.
-    Elimina o uso de IDs do tipo Integer nos registros de notificação.
+    Resolve o registro de `ModCadastroCliente` aceitando:
+    - instância de `ModCadastroCliente`
+    - UUID da PK (`id`, String(36))
+    - `usuario_id` (Integer/FK legado)
     """
     if not cliente_id_or_obj:
         return None
 
-    # Se já for o objeto `ModCadastroCliente`
     if isinstance(cliente_id_or_obj, ModCadastroCliente):
-        return str(cliente_id_or_obj.usuario_id).strip() if getattr(cliente_id_or_obj, 'usuario_id', None) else None
+        return cliente_id_or_obj
 
-    # Se for uma string que já seja um UUID válido
+    val_str = str(cliente_id_or_obj).strip()
+    if not val_str:
+        return None
+
+    try:
+        uuid_obj = uuid.UUID(val_str)
+        cliente = ModCadastroCliente.query.filter_by(id=str(uuid_obj)).first()
+        if cliente:
+            return cliente
+        return ModCadastroCliente.query.filter_by(usuario_id=str(uuid_obj)).first()
+    except (ValueError, TypeError):
+        pass
+
+    if val_str.isdigit():
+        return ModCadastroCliente.query.filter_by(usuario_id=int(val_str)).first()
+
+    return None
+
+
+def _resolver_cliente_uuid(cliente_id_or_obj: Any) -> Optional[str]:
+    """
+    Retorna a PK UUID (`mod_cadastro_cliente.id`) compatível com FKs como
+    `EseLogMensagemAutomatica.cliente_id` e `AghAgendamento.cliente_id`.
+    """
+    cliente = _resolver_cliente_cadastro(cliente_id_or_obj)
+    if cliente and getattr(cliente, 'id', None):
+        return str(cliente.id).strip()
+
+    if cliente_id_or_obj:
+        val_str = str(cliente_id_or_obj).strip()
+        try:
+            return str(uuid.UUID(val_str))
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def _resolver_usuario_uuid(cliente_id_or_obj: Any) -> Optional[str]:
+    """
+    Garante a recuperação de identificador para notificações In-App (`AghNotificacao`).
+    Prioriza `usuario_id` quando existente; caso seja cliente de balcão sem vínculo Core,
+    faz fallback para o UUID do cadastro (`cliente.id`).
+    """
+    if not cliente_id_or_obj:
+        return None
+
+    if isinstance(cliente_id_or_obj, ModCadastroCliente):
+        if getattr(cliente_id_or_obj, 'usuario_id', None) is not None:
+            return str(cliente_id_or_obj.usuario_id).strip()
+        return str(cliente_id_or_obj.id).strip() if getattr(cliente_id_or_obj, 'id', None) else None
+
     val_str = str(cliente_id_or_obj).strip()
     try:
         uuid_obj = uuid.UUID(val_str)
+        cliente = ModCadastroCliente.query.filter_by(id=str(uuid_obj)).first()
+        if cliente and getattr(cliente, 'usuario_id', None) is not None:
+            return str(cliente.usuario_id).strip()
         return str(uuid_obj)
     except (ValueError, TypeError):
-        # Se for um Integer/ID legado, consulta o banco para obter o usuario_id (UUID)
         if val_str.isdigit():
-            cliente = db.session.get(ModCadastroCliente, int(val_str))
-            if cliente and getattr(cliente, 'usuario_id', None):
+            cliente = ModCadastroCliente.query.filter_by(usuario_id=int(val_str)).first()
+            if cliente and getattr(cliente, 'usuario_id', None) is not None:
                 return str(cliente.usuario_id).strip()
 
     logger.warning(f"⚠️ [IDENTIDADE] Não foi possível resolver UUID válido para a referência: {cliente_id_or_obj}")
@@ -207,10 +281,13 @@ class AghNotificacaoService:
             )
             return True
 
-        tipo_canal = contato_preferencial.tipo.lower()
-        destino = contato_preferencial.valor
+        tipo_canal = (contato_preferencial.tipo or '').lower().strip()
+        destino = _normalizar_destino_mensageria(tipo_canal, contato_preferencial.valor)
+        if not destino:
+            logger.warning(f"[AGH NOTIFICAÇÃO] Destino inválido para canal '{tipo_canal}' no agendamento #{agendamento_id}.")
+            return True
 
-        cliente_obj = getattr(agendamento, 'cliente', None)
+        cliente_obj = getattr(agendamento, 'cliente', None) or _resolver_cliente_cadastro(agendamento.cliente_id)
         nome_cliente = cliente_obj.nome.split()[0] if cliente_obj and getattr(cliente_obj, 'nome', None) else 'Cliente'
 
         assunto = "Aviso de Agendamento - Não Comparecimento"
@@ -243,7 +320,7 @@ class AghNotificacaoService:
                 logger.error(f"[ERRO DISPARO BACKGROUND AGH] Falha ao enviar por {tipo_canal} para {destino}: {str(e)}")
 
     @staticmethod
-    def _enviar_email_smtp(app, email_destino: str, assunto: str, mensagem: str) -> None:
+    def _enviar_email_smtp(app, email_destino: str, assunto: str, mensagem: str) -> bool:
         smtp_server = app.config.get('MAIL_SERVER', 'smtp.gmail.com')
         smtp_port = app.config.get('MAIL_PORT', 587)
         smtp_user = app.config.get('MAIL_USERNAME')
@@ -252,7 +329,7 @@ class AghNotificacaoService:
 
         if not smtp_user or not smtp_pass:
             logger.warning("⚠️ [EMAIL OMITIDO] Credenciais de SMTP não configuradas.")
-            return
+            return False
 
         msg = MIMEMultipart()
         msg['From'] = sender_email
@@ -260,26 +337,24 @@ class AghNotificacaoService:
         msg['Subject'] = assunto
         msg.attach(MIMEText(mensagem, 'plain', 'utf-8'))
 
-        with smtplib.SMTP(smtp_server, smtp_port) as server:
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.sendmail(sender_email, email_destino, msg.as_string())
 
         logger.info(f"📧 [E-MAIL ENVIADO] Sucesso para {email_destino}")
+        return True
 
     @staticmethod
-    def _enviar_mensageria_api(app, tipo: str, numero: str, mensagem: str) -> None:
-        api_url = app.config.get('WHATSAPP_API_URL')
-        api_token = app.config.get('WHATSAPP_API_TOKEN')
-
-        if api_url and api_token:
-            import requests
-            headers = {'Client-Token': api_token, 'Content-Type': 'application/json'}
-            payload = {'phone': numero, 'message': mensagem}
-            response = requests.post(api_url, json=payload, headers=headers, timeout=10)
-            logger.info(f"📱 [{tipo.upper()} API] Status Gateway: {response.status_code}")
-        else:
-            logger.info(f"📱 [{tipo.upper()} SIMULADO] Destino: {numero} | Conteúdo: {mensagem}")
+    def _enviar_mensageria_api(app, tipo: str, numero: str, mensagem: str) -> bool:
+        """
+        Ponto único de envio de mensageria (WhatsApp/SMS) delegando ao WhatsappService.
+        """
+        try:
+            from feedin.services.whatsapp_service import WhatsappService
+        except ImportError:
+            from whatsapp_service import WhatsappService
+        return WhatsappService.enviar_texto(app, tipo, numero, mensagem)
 
     @staticmethod
     def contar_nao_lidas(empresa_id: int, usuario_id: str, papel: str) -> int:
@@ -422,15 +497,9 @@ def obter_mensagem_formatada(marco: str, dados: dict, empresa_id: Optional[int] 
 def resolver_canal_preferencial(cliente_id_or_uuid: Any) -> Tuple[Optional[str], Optional[str]]:
     """
     Localiza contatos elegíveis com consentimento LGPD.
-    Aceita tanto o ID legado quanto o UUID.
+    Aceita tanto o ID legado (`usuario_id`) quanto o UUID (`mod_cadastro_cliente.id`).
     """
-    uuid_val = _resolver_usuario_uuid(cliente_id_or_uuid)
-
-    # Busca cliente por usuario_id (UUID)
-    cliente = ModCadastroCliente.query.filter_by(usuario_id=uuid_val).first() if uuid_val else None
-    if not cliente and str(cliente_id_or_uuid).isdigit():
-        cliente = db.session.get(ModCadastroCliente, int(cliente_id_or_uuid))
-
+    cliente = _resolver_cliente_cadastro(cliente_id_or_uuid)
     if not cliente:
         return None, None
 
@@ -440,14 +509,18 @@ def resolver_canal_preferencial(cliente_id_or_uuid: Any) -> Tuple[Optional[str],
     ).all()
 
     if not contatos:
-        if getattr(cliente, 'whatsapp', None):
-            return 'whatsapp', cliente.whatsapp
-        elif getattr(cliente, 'email', None):
-            return 'email', cliente.email
+        whatsapp_val = getattr(cliente, 'whatsapp', None)
+        if whatsapp_val and str(whatsapp_val).strip():
+            return 'whatsapp', _normalizar_destino_mensageria('whatsapp', whatsapp_val)
+        email_val = getattr(cliente, 'email', None)
+        if email_val and str(email_val).strip():
+            return 'email', str(email_val).strip()
         return None, None
 
     contato_escolhido = next((c for c in contatos if getattr(c, 'is_padrao', False)), contatos[0])
-    return contato_escolhido.tipo.lower(), contato_escolhido.valor
+    canal = (contato_escolhido.tipo or '').lower().strip()
+    destino = _normalizar_destino_mensageria(canal, contato_escolhido.valor)
+    return (canal, destino) if destino else (None, None)
 
 
 def disparar_mensagem_cliente(
@@ -460,22 +533,25 @@ def disparar_mensagem_cliente(
 ) -> bool:
     """
     Executa o disparo idempotente de lembretes automatizados da AGENDA:
-    1. Resolve canal e valida LGPD.
-    2. Garante idempotência via trava em `EseLogMensagemAutomatica`.
-    3. Persiste a notificação In-App usando obrigatoriamente UUID.
-    4. Envia via Gateway.
+    1. Resolve canal, valida LGPD e normaliza UUID do cadastro (`mod_cadastro_cliente.id`).
+    2. Garante idempotência via trava em `EseLogMensagemAutomatica` (permitindo retry de falhas).
+    3. Persiste a notificação In-App usando UUID.
+    4. Envia via Gateway real e atualiza o log.
     """
-    uuid_cliente = _resolver_usuario_uuid(cliente_id)
+    cliente_uuid = _resolver_cliente_uuid(cliente_id)
+    uuid_notificacao = _resolver_usuario_uuid(cliente_id)
     canal, destinatario = resolver_canal_preferencial(cliente_id)
 
-    if not canal or not destinatario:
-        logger.warning(f"[Lembretes] Cliente UUID {uuid_cliente} sem canal ativo para opt-in.")
+    if not cliente_uuid or not canal or not destinatario:
+        logger.warning(
+            f"[Lembretes] Cliente sem canal ativo/UUID válido (ref={cliente_id}, uuid_cliente={cliente_uuid})."
+        )
         return False
 
-    # 1. Trava de Idempotência
+    # 1. Trava de Idempotência (com recuperação controlada para 'falha')
     log_envio = EseLogMensagemAutomatica(
         referencia_id=agendamento_id,
-        cliente_id=uuid_cliente,
+        cliente_id=cliente_uuid,
         beneficiario_id=beneficiario_id,
         marco_gatilho=marco_gatilho,
         canal_envio=canal,
@@ -488,34 +564,62 @@ def disparar_mensagem_cliente(
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        logger.info(f"[Lembretes] Lembrete '{marco_gatilho}' já processado para Agendamento #{agendamento_id}.")
-        return False
+        existente = EseLogMensagemAutomatica.query.filter_by(
+            referencia_id=agendamento_id,
+            marco_gatilho=marco_gatilho,
+            canal_envio=canal
+        ).first()
 
-    # 2. Formatação da mensagem
-    dados_interpolacao['beneficiario_id'] = beneficiario_id
-    titulo, mensagem_corpo = obter_mensagem_formatada(marco_gatilho, dados_interpolacao, empresa_id=empresa_id)
+        if existente and existente.status_envio == 'falha':
+            existente.status_envio = 'processando'
+            existente.destinatario = destinatario
+            existente.detalhes_erro = None
+            existente.data_envio = datetime.utcnow()
+            try:
+                db.session.commit()
+                log_envio = existente
+            except Exception as e:
+                db.session.rollback()
+                logger.error(f"[Lembretes] Falha ao reabrir log com falha #{agendamento_id}: {str(e)}")
+                return False
+        else:
+            logger.info(
+                f"[Lembretes] Lembrete '{marco_gatilho}' já em andamento/enviado para Agendamento #{agendamento_id}."
+            )
+            return False
 
-    # 3. Notificação In-App da Agenda (AGH) usando UUID
-    AghNotificacaoService.criar_notificacao(
-        empresa_id=empresa_id,
-        destinatario_id=uuid_cliente,
-        papel_destinatario='cliente',
-        agendamento_id=agendamento_id,
-        beneficiario_id=beneficiario_id,
-        titulo=titulo,
-        mensagem=mensagem_corpo,
-        tipo_evento=f"lembrete_{marco_gatilho}",
-        nivel="info"
-    )
+    # 2. Formatação da mensagem (sem mutar o dicionário original)
+    payload_fmt = dict(dados_interpolacao or {})
+    payload_fmt['beneficiario_id'] = beneficiario_id
+    titulo, mensagem_corpo = obter_mensagem_formatada(marco_gatilho, payload_fmt, empresa_id=empresa_id)
 
-    # 4. Gateway Externo
+    # 3. Notificação In-App da Agenda (AGH) isolada para não bloquear o envio externo
+    try:
+        AghNotificacaoService.criar_notificacao(
+            empresa_id=empresa_id,
+            destinatario_id=uuid_notificacao,
+            papel_destinatario='cliente',
+            agendamento_id=agendamento_id,
+            beneficiario_id=beneficiario_id,
+            titulo=titulo,
+            mensagem=mensagem_corpo,
+            tipo_evento=f"lembrete_{marco_gatilho}",
+            nivel="info"
+        )
+    except Exception as e:
+        logger.warning(f"[Lembretes] Falha ao criar In-App para Agendamento #{agendamento_id}: {str(e)}")
+
+    # 4. Gateway Externo real
     sucesso_envio = _enviar_para_gateway_externo(canal, destinatario, titulo, mensagem_corpo)
 
     if sucesso_envio:
         log_envio.status_envio = 'enviado'
+        log_envio.detalhes_erro = None
     else:
         log_envio.status_envio = 'falha'
-        log_envio.detalhes_erro = 'Falha de comunicação com o gateway externo'
+        log_envio.detalhes_erro = 'Falha de comunicação ou configuração com o gateway externo'
+
+    log_envio.data_envio = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -528,8 +632,34 @@ def disparar_mensagem_cliente(
 
 
 def _enviar_para_gateway_externo(canal: str, destinatario: str, titulo: str, mensagem: str) -> bool:
-    logger.info(f"[GATEWAY DISPARADO] [{canal.upper()}] Para: {destinatario} | Título: {titulo}")
-    return True
+    canal_norm = (canal or '').lower().strip()
+    destino_norm = _normalizar_destino_mensageria(canal_norm, destinatario)
+
+    if not destino_norm:
+        logger.warning(f"[GATEWAY] Destino inválido para canal '{canal_norm}': {destinatario}")
+        return False
+
+    try:
+        app_instance = current_app._get_current_object() if current_app else None
+    except RuntimeError:
+        app_instance = None
+
+    if not app_instance:
+        logger.error("[GATEWAY] Sem contexto ativo de aplicação Flask para envio externo.")
+        return False
+
+    try:
+        if canal_norm == 'email':
+            return AghNotificacaoService._enviar_email_smtp(app_instance, destino_norm, titulo, mensagem)
+        if canal_norm in ('whatsapp', 'sms'):
+            conteudo = f"{titulo}\n\n{mensagem}" if titulo else mensagem
+            return AghNotificacaoService._enviar_mensageria_api(app_instance, canal_norm, destino_norm, conteudo)
+        logger.warning(f"[GATEWAY] Canal não suportado: {canal_norm}")
+        return False
+    except Exception as e:
+        logger.error(f"[GATEWAY ERRO] Falha ao enviar por {canal_norm} para {destino_norm}: {str(e)}")
+        return False
+
 
 def _buscar_colaborador_substituto_disponivel(
     empresa_id: int,
@@ -647,7 +777,7 @@ def _notificar_cliente_impactado(
         fila = ModFilaAtivacaoCliente.query.filter_by(agendamento_id=agendamento.id).first()
         if fila and getattr(fila, 'whatsapp', None):
             canal = 'whatsapp'
-            destino = str(fila.whatsapp).strip()
+            destino = _normalizar_destino_mensageria('whatsapp', fila.whatsapp)
 
     if canal and destino and current_app:
         app_instance = current_app._get_current_object()
@@ -657,4 +787,3 @@ def _notificar_cliente_impactado(
         )
         thread.daemon = True
         thread.start()
-

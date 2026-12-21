@@ -4,7 +4,6 @@ import click
 from flask import current_app, url_for
 from flask.cli import with_appcontext
 
-from feedin import database as db
 from feedin.modules.agenda.services.notificacao_service import disparar_mensagem_cliente
 from feedin.modules.agenda.models import AghAgendamento
 
@@ -19,16 +18,21 @@ MARCOS_GATILHO = {
 TOLERANCIA_MINUTOS = 15
 
 
-def buscar_agendamentos_na_janela(horas_antecedencia: int, agora: datetime):
+def _para_utc_naive(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def buscar_agendamentos_na_janela(horas_antecedencia: int, agora_utc_naive: datetime):
     """
     Calcula a janela de tempo esperada [alvo - tolerancia, alvo + tolerancia]
     e busca os agendamentos ativos que recaem nesse intervalo.
     """
-    alvo = agora + timedelta(hours=horas_antecedencia)
+    alvo = agora_utc_naive + timedelta(hours=horas_antecedencia)
     inicio_janela = alvo - timedelta(minutes=TOLERANCIA_MINUTOS)
     fim_janela = alvo + timedelta(minutes=TOLERANCIA_MINUTOS)
 
-    # AJUSTADO: Utiliza data_hora_inicio (nome oficial no model AghAgendamento)
     query = AghAgendamento.query.filter(
         AghAgendamento.data_hora_inicio >= inicio_janela,
         AghAgendamento.data_hora_inicio <= fim_janela,
@@ -38,77 +42,85 @@ def buscar_agendamentos_na_janela(horas_antecedencia: int, agora: datetime):
     return query.all()
 
 
+def _montar_link_reagendamento(agendamento) -> str:
+    slug_empresa = (
+        agendamento.empresa.slug
+        if (
+            getattr(agendamento, "empresa", None)
+            and getattr(agendamento.empresa, "slug", None)
+        )
+        else "geral"
+    )
+
+    try:
+        return url_for(
+            "agenda.agendar",
+            slug_empresa=slug_empresa,
+            reagendar_id=agendamento.id,
+            _external=True,
+        )
+    except Exception:
+        base_url = (current_app.config.get("APP_BASE_URL") or "").rstrip("/")
+        caminho = f"/agenda/{slug_empresa}/agendar?reagendar_id={agendamento.id}"
+        return f"{base_url}{caminho}" if base_url else caminho
+
+
 def processar_varredura_lembretes():
     """
     Executa o ciclo completo de varredura para cada marco configurado (48h, 24h, 3h).
     Retorna um dicionário resumido com as estatísticas do processamento.
     """
-    agora = datetime.now(timezone.utc)
+    agora_utc = datetime.now(timezone.utc)
+    agora_naive = _para_utc_naive(agora_utc)
     estatisticas = {"processados": 0, "enviados": 0, "ignorados": 0, "erros": 0}
 
-    logger.info(f"[WORKER LEMBRETES] Iniciando varredura às {agora.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+    logger.info(
+        "[WORKER LEMBRETES] Iniciando varredura às %s UTC",
+        agora_utc.strftime("%Y-%m-%d %H:%M:%S"),
+    )
 
     for marco, horas in MARCOS_GATILHO.items():
-        agendamentos = buscar_agendamentos_na_janela(horas, agora)
-        logger.info(f"[WORKER LEMBRETES] Marco '{marco}': {len(agendamentos)} agendamento(s) encontrado(s).")
+        agendamentos = buscar_agendamentos_na_janela(horas, agora_naive)
+        logger.info(
+            "[WORKER LEMBRETES] Marco '%s': %s agendamento(s) encontrado(s).",
+            marco,
+            len(agendamentos),
+        )
 
         for agendamento in agendamentos:
             estatisticas["processados"] += 1
 
             try:
-                # AJUSTADO: data_hora_inicio e sintaxe correta de minutos (%H:%M)
                 dt_formatada = agendamento.data_hora_inicio.strftime("%d/%m/%Y às %H:%M")
                 hora_formatada = agendamento.data_hora_inicio.strftime("%H:%M")
+                link_reagendamento = _montar_link_reagendamento(agendamento)
 
-                # Resolve slug da empresa de forma segura
-                slug_empresa = (
-                    agendamento.empresa.slug
-                    if (hasattr(agendamento, 'empresa') and agendamento.empresa and getattr(agendamento.empresa, 'slug', None))
-                    else "geral"
-                )
-
-                # AJUSTADO: URL relativa/absoluta dinâmica usando a rota de reagendamento do Flask
-                try:
-                    link_reagendamento = url_for(
-                        'agenda.agendar',
-                        slug_empresa=slug_empresa,
-                        reagendar_id=agendamento.id,
-                        _external=True
-                    )
-                except Exception:
-                    link_reagendamento = f"/agenda/{slug_empresa}/agendar?reagendar_id={agendamento.id}"
-
-                # Trata a informação do beneficiário (Pet/Veículo/Dependente) caso exista
-                info_beneficiario = ""
-                if getattr(agendamento, "beneficiario", None) and getattr(agendamento.beneficiario, "nome", None):
-                    info_beneficiario = f" (para {agendamento.beneficiario.nome})"
-
-                # Trata nome do cliente
                 nome_cliente = "Cliente"
-                if hasattr(agendamento, "cliente") and agendamento.cliente:
-                    nome_cliente = (
-                        getattr(agendamento.cliente, "nome_completo", None) or
-                        getattr(agendamento.cliente, "nome", "Cliente")
-                    ).split()[0]
+                if getattr(agendamento, "cliente", None):
+                    nome_raw = (
+                        getattr(agendamento.cliente, "nome_completo", None)
+                        or getattr(agendamento.cliente, "nome", None)
+                        or "Cliente"
+                    ).strip()
+                    if nome_raw:
+                        nome_cliente = nome_raw.split()[0]
 
                 dados_interpolacao = {
                     "nome_cliente": nome_cliente,
                     "data_hora": dt_formatada,
                     "apenas_hora": hora_formatada,
-                    "info_beneficiario": info_beneficiario,
-                    "link_reagendamento": link_reagendamento
+                    "link_reagendamento": link_reagendamento,
                 }
 
-                # Recupera beneficiario_id se existir no registro
                 beneficiario_id = getattr(agendamento, "beneficiario_id", None)
 
-                # Disparo Híbrido
                 sucesso = disparar_mensagem_cliente(
                     agendamento_id=agendamento.id,
-                    cliente_id=agendamento.cliente_id,  # UUID String(36)
+                    cliente_id=agendamento.cliente_id,
                     marco_gatilho=marco,
                     dados_interpolacao=dados_interpolacao,
-                    beneficiario_id=beneficiario_id
+                    empresa_id=agendamento.empresa_id,
+                    beneficiario_id=beneficiario_id,
                 )
 
                 if sucesso:
@@ -119,24 +131,24 @@ def processar_varredura_lembretes():
             except Exception as e:
                 estatisticas["erros"] += 1
                 logger.error(
-                    f"[WORKER LEMBRETES] Erro ao processar Agendamento #{getattr(agendamento, 'id', 'N/A')} "
-                    f"no marco '{marco}': {str(e)}",
-                    exc_info=True
+                    "[WORKER LEMBRETES] Erro ao processar Agendamento #%s no marco '%s': %s",
+                    getattr(agendamento, "id", "N/A"),
+                    marco,
+                    str(e),
+                    exc_info=True,
                 )
 
     logger.info(
-        f"[WORKER LEMBRETES] Varredura concluída. "
-        f"Enviados: {estatisticas['enviados']} | "
-        f"Ignorados/Duplicados: {estatisticas['ignorados']} | "
-        f"Erros: {estatisticas['erros']}"
+        "[WORKER LEMBRETES] Varredura concluída. "
+        "Enviados: %s | Ignorados/Duplicados: %s | Erros: %s",
+        estatisticas["enviados"],
+        estatisticas["ignorados"],
+        estatisticas["erros"],
     )
 
     return estatisticas
 
 
-# -----------------------------------------------------------------------------
-# COMANDOS CLI DO FLASK (Para agendamento via Cron/Systemd no Linux)
-# -----------------------------------------------------------------------------
 @click.command("executar-lembretes")
 @with_appcontext
 def executar_lembretes_command():

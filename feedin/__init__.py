@@ -99,6 +99,13 @@ def create_app():
     app.config['MAIL_USERNAME'] = 'portal.indicapira@gmail.com'
     app.config['MAIL_PASSWORD'] = 'osqo ohef suzl nree'
 
+    # --- CONFIGURAÇÕES DE WHATSAPP ---
+    app.config['WHATSAPP_PROVIDER'] = os.environ.get('WHATSAPP_PROVIDER', 'evolution')
+    app.config['WHATSAPP_API_URL'] = os.environ.get('WHATSAPP_API_URL')
+    app.config['WHATSAPP_API_KEY'] = os.environ.get('WHATSAPP_API_KEY')
+    app.config['WHATSAPP_API_TOKEN'] = os.environ.get('WHATSAPP_API_TOKEN')
+    app.config['APP_BASE_URL'] = os.environ.get('APP_BASE_URL')
+
     # --- INICIALIZAÇÃO DE LISTA DE LOADERS PLUGGABLE ---
     app.config['MODULE_USER_LOADERS'] = []
 
