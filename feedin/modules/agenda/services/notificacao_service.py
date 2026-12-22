@@ -117,35 +117,39 @@ def _resolver_cliente_uuid(cliente_id_or_obj: Any) -> Optional[str]:
 
 def _resolver_usuario_uuid(cliente_id_or_obj: Any) -> Optional[str]:
     """
-    Garante a recuperação de identificador para notificações In-App (`AghNotificacao`).
-    Prioriza `usuario_id` quando existente; caso seja cliente de balcão sem vínculo Core,
-    faz fallback para o UUID do cadastro (`cliente.id`).
+    Resolve exclusivamente um identificador UUID CHAR(36) para AghNotificacao.
+    Não converte nem sobrescreve UUIDs por usuario_id inteiro.
     """
     if not cliente_id_or_obj:
         return None
 
     from feedin.modules.auth.models import ModCadastroCliente
 
+    candidato = cliente_id_or_obj
     if isinstance(cliente_id_or_obj, ModCadastroCliente):
-        if getattr(cliente_id_or_obj, 'usuario_id', None) is not None:
-            return str(cliente_id_or_obj.usuario_id).strip()
-        return str(cliente_id_or_obj.id).strip() if getattr(cliente_id_or_obj, 'id', None) else None
+        candidato = getattr(cliente_id_or_obj, 'id', None)
 
-    val_str = str(cliente_id_or_obj).strip()
+    if not candidato:
+        return None
+
+    val_str = str(candidato).strip()
+    if val_str.isdigit():
+        logger.warning(
+            "[IDENTIDADE] Referência inteira bloqueada em _resolver_usuario_uuid: %r",
+            cliente_id_or_obj,
+        )
+        return None
+
     try:
         uuid_obj = uuid.UUID(val_str)
-        cliente = ModCadastroCliente.query.filter_by(id=str(uuid_obj)).first()
-        if cliente and getattr(cliente, 'usuario_id', None) is not None:
-            return str(cliente.usuario_id).strip()
-        return str(uuid_obj)
     except (ValueError, TypeError):
-        if val_str.isdigit():
-            cliente = ModCadastroCliente.query.filter_by(usuario_id=int(val_str)).first()
-            if cliente and getattr(cliente, 'usuario_id', None) is not None:
-                return str(cliente.usuario_id).strip()
+        logger.warning(
+            "[IDENTIDADE] UUID inválido ignorado em _resolver_usuario_uuid: %r",
+            cliente_id_or_obj,
+        )
+        return None
 
-    logger.warning(f"⚠️ [IDENTIDADE] Não foi possível resolver UUID válido para a referência: {cliente_id_or_obj}")
-    return val_str if val_str else None
+    return str(uuid_obj)
 
 
 # =========================================================================

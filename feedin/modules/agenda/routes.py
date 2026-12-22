@@ -8570,7 +8570,7 @@ def encerrar_clique():
     if not agendamento_id:
         return jsonify({'sucesso': False, 'mensagem': 'Parâmetro agendamento_id é obrigatório.'}), 400
 
-    agendamento = AghAgendamento.query.get(agendamento_id)
+    agendamento = db.session.get(AghAgendamento, agendamento_id)
     if not agendamento:
         return jsonify({'sucesso': False, 'mensagem': 'Agendamento não encontrado.'}), 404
 
@@ -8631,8 +8631,10 @@ def encerrar_clique():
                 if hasattr(enc, 'status'):
                     enc.status = 'concluido'
                 if obs:
-                    if hasattr(enc, 'observacao'): enc.observacao = obs
-                    if hasattr(enc, 'observacoes'): enc.observacoes = obs
+                    if hasattr(enc, 'observacao'):
+                        enc.observacao = obs
+                    if hasattr(enc, 'observacoes'):
+                        enc.observacoes = obs
                 if avaliacao:
                     enc.nota_avaliacao_cliente = int(avaliacao)
         else:
@@ -8686,26 +8688,23 @@ def encerrar_clique():
         # =========================================================================
         # 4. ATUALIZAÇÃO DA COBRANÇA E LANÇAMENTO FINANCEIRO (COM DADOS FISCAIS)
         # =========================================================================
-        try:
-            # Recupera o objeto cliente/usuário associado ao agendamento para extração de dados fiscais
-            cliente_obj = getattr(agendamento, 'cliente', None) or getattr(agendamento, 'usuario', None)
+        cliente_obj = getattr(agendamento, 'cliente', None) or getattr(agendamento, 'usuario', None)
 
-            # Extração segura dos dados do cliente
+        try:
             cli_id_val = str(agendamento.cliente_id).strip() if getattr(agendamento, 'cliente_id', None) else (
                 str(getattr(cliente_obj, 'id', '')).strip() if cliente_obj else None)
             cli_cpf_hash = getattr(cliente_obj, 'cpf_hash', None) if cliente_obj else None
-            cli_cpf_cnpj = getattr(cliente_obj, 'cpf_cnpj', None) or getattr(cliente_obj, 'cpf',
-                                                                             None) or getattr(cliente_obj,
-                                                                                              'cnpj',
-                                                                                              None) if cliente_obj else None
+            cli_cpf_cnpj = (
+                getattr(cliente_obj, 'cpf_cnpj', None)
+                or getattr(cliente_obj, 'cpf', None)
+                or getattr(cliente_obj, 'cnpj', None)
+            ) if cliente_obj else None
 
-            # 1. Busca estrita e direta da cobrança pelo ID de origem do agendamento
             cobranca = Cobranca.query.filter_by(
                 origem_tipo='AGENDAMENTO',
                 origem_id=agendamento.id
             ).first()
 
-            # Se a comanda não existir, cria-se a cobrança oficial preenchendo todos os dados fiscais e de cliente
             if not cobranca:
                 cobranca = Cobranca(
                     uuid_cobranca=str(uuid.uuid4()),
@@ -8721,9 +8720,8 @@ def encerrar_clique():
                     data_vencimento=agora
                 )
                 db.session.add(cobranca)
-                db.session.flush()  # Garante o ID para as amarrações seguintes
+                db.session.flush()
 
-            # 2. Atualiza e garante o preenchimento dos dados do cliente e fiscais na cobrança existente ou nova
             if cli_id_val and not cobranca.cliente_id:
                 cobranca.cliente_id = cli_id_val
             if cli_cpf_hash and not cobranca.cpf_hash:
@@ -8731,7 +8729,6 @@ def encerrar_clique():
             if cli_cpf_cnpj and not cobranca.cpf_cnpj_fiscal:
                 cobranca.cpf_cnpj_fiscal = cli_cpf_cnpj
 
-            # 3. Liquidação imediata e definitiva da comanda
             cobranca.status = 'PAGO'
             cobranca.valor_liquido = valor_final
             cobranca.valor_pago = valor_final
@@ -8742,7 +8739,6 @@ def encerrar_clique():
 
             cobranca_id_vinculo = cobranca.id
 
-            # 4. Busca ou criação do Lançamento Financeiro correspondente
             lancamento = LancamentoFinanceiro.query.filter_by(
                 agendamento_id=agendamento.id,
                 origem_tipo='AGENDAMENTO'
@@ -8785,79 +8781,74 @@ def encerrar_clique():
             db.session.rollback()
             raise e
 
-            # =========================================================================
-            # 5. NOTIFICAÇÕES E DISPATCHER
-            # =========================================================================
-            if agendamento.cliente_id:
+        # =========================================================================
+        # 5. NOTIFICAÇÕES E DISPATCHER
+        # =========================================================================
+        empresa_notif = int(getattr(agendamento, 'empresa_id', None) or empresa_id)
+
+        # Garante UUID CHAR(36) do cliente (evita ID legado inteiro como '1')
+        candidatos_uuid = [
+            getattr(cliente_obj, 'uuid', None) if cliente_obj else None,
+            getattr(cliente_obj, 'usuario_uuid', None) if cliente_obj else None,
+            getattr(agendamento, 'cliente_uuid', None),
+            getattr(cliente_obj, 'id', None) if cliente_obj else None,
+            agendamento.cliente_id,
+        ]
+        destinatario_uuid = None
+        for cand in candidatos_uuid:
+            if not cand:
+                continue
+            s = str(cand).strip()
+            if len(s) == 36 and not s.isdigit():
+                destinatario_uuid = s
+                break
+        if not destinatario_uuid and agendamento.cliente_id:
+            destinatario_uuid = str(agendamento.cliente_id).strip()
+
+        if destinatario_uuid:
+            try:
+                from feedin.modules.agenda.services.notificacao_service import AghNotificacaoService
+            except Exception as err_imp:
+                logger.error("Falha ao importar AghNotificacaoService: %s", err_imp)
+                AghNotificacaoService = None
+
+            if AghNotificacaoService is not None:
+                # A) NOTIFICAÇÃO 1: Comprovante de Pagamento
                 try:
-                    from feedin.modules.agenda.services.notificacao_service import AghNotificacaoService
-                except Exception as err_imp:
-                    logger.error(f"⚠️ Falha ao importar AghNotificacaoService: {str(err_imp)}")
-                    AghNotificacaoService = None
+                    link_comprovante = url_for(
+                        'agenda.visualizar_comprovante',
+                        agendamento_id=agendamento.id,
+                        _external=True
+                    )
 
-                if AghNotificacaoService is not None:
-                    # A) NOTIFICAÇÃO 1: Comprovante de Pagamento
-                    try:
-                        link_comprovante = url_for(
-                            'agenda.visualizar_comprovante',
-                            agendamento_id=agendamento.id,
-                            _external=True
-                        )
+                    lista_itens_str = "\n".join(itens_discriminados) if itens_discriminados else "• Atendimento Geral"
 
-                        lista_itens_str = "\n".join(
-                            itens_discriminados) if itens_discriminados else "• Atendimento Geral"
+                    msg_comprovante = (
+                        f"Recebemos o pagamento de R$ {valor_final:.2f} ({forma_pagto}).\n\n"
+                        f"📋 **Serviços/Itens Discriminados:**\n"
+                        f"{lista_itens_str}"
+                    )
 
-                        msg_comprovante = (
-                            f"Recebemos o pagamento de R$ {valor_final:.2f} ({forma_pagto}).\n\n"
-                            f"📋 **Serviços/Itens Discriminados:**\n"
-                            f"{lista_itens_str}"
-                        )
-
-                        AghNotificacaoService.criar_notificacao(
-                            empresa_id=int(empresa_id),
-                            destinatario_id=agendamento.cliente_id,
-                            papel_destinatario='cliente',
-                            agendamento_id=agendamento.id,
-                            titulo="🧾 Comprovante de Pagamento Disponível",
-                            mensagem=msg_comprovante,
-                            tipo_evento="liquidacao_comprovante",
-                            nivel="info",
-                            payload_extra={'link_comprovante': link_comprovante, 'valor_pago': float(valor_final)}
-                        )
-                    except Exception as err_notif:
-                        logger.error(f"⚠️ Erro ao disparar notificação in-app do comprovante: {str(err_notif)}")
-
-                    # B) NOTIFICAÇÃO 2: Solicitação de Avaliação (Gatilho para o Modal Estilo Uber)
-                    try:
-                        msg_avaliacao = "Sua opinião é muito importante para nós! Como foi sua experiência nesse atendimento?"
-                        link_avaliacao = url_for('agenda.dashboard_cliente', _external=True)
-
-                        AghNotificacaoService.criar_notificacao(
-                            empresa_id=int(empresa_id),
-                            destinatario_id=agendamento.cliente_id,
-                            papel_destinatario='cliente',
-                            agendamento_id=agendamento.id,
-                            titulo="⭐ Avalie seu Atendimento",
-                            mensagem=msg_avaliacao,
-                            tipo_evento="solicitacao_avaliacao",
-                            nivel="info",
-                            payload_extra={
-                                'agendamento_id': agendamento.id,
-                                'link_avaliacao': link_avaliacao
-                            }
-                        )
-                        logger.info(
-                            f"⭐ Notificação de avaliação registrada com sucesso para o Agendamento #{agendamento.id}")
-
-                    except Exception as err_rating_notif:
-                        logger.error(f"⚠️ Erro ao disparar notificação in-app de avaliação: {str(err_rating_notif)}")
+                    AghNotificacaoService.criar_notificacao(
+                        empresa_id=empresa_notif,
+                        destinatario_id=destinatario_uuid,
+                        papel_destinatario='cliente',
+                        agendamento_id=agendamento.id,
+                        titulo="🧾 Comprovante de Pagamento Disponível",
+                        mensagem=msg_comprovante,
+                        tipo_evento="liquidacao_comprovante",
+                        nivel="info",
+                        payload_extra={'link_comprovante': link_comprovante, 'valor_pago': float(valor_final)}
+                    )
+                except Exception as err_notif:
+                    logger.error("Erro ao disparar notificação in-app do comprovante: %s", err_notif)
 
         # Dispatcher do WhatsApp para Comprovante
         try:
             from feedin.modules.agenda.services.dispatchers import dispatch_comprovante_whatsapp
             dispatch_comprovante_whatsapp(agendamento.id)
         except Exception as err_disp:
-            logger.error(f"⚠️ Erro ao acionar o dispatcher de WhatsApp: {str(err_disp)}")
+            logger.error("Erro ao acionar o dispatcher de WhatsApp: %s", err_disp)
 
         return jsonify({
             'sucesso': True,
