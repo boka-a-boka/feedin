@@ -467,7 +467,7 @@ TEMPLATES_LEMBRETE_PADRAO = {
             "Passando para lembrar do seu agendamento no FeedIn marcado para {data_hora}"
             "{info_beneficiario}.\n\n"
             "💡 **Precisa alterar o horário?**\n"
-            "Você pode reagendar sem custo até 24 horas antes do atendimento clicando no link: {link_reagendamento}\n\n"
+            "Você pode reagendar até 24 horas antes do atendimento clicando no link: {link_reagendamento}\n\n"
             "Tenha um excelente dia!"
         )
     },
@@ -478,7 +478,7 @@ TEMPLATES_LEMBRETE_PADRAO = {
             "{info_beneficiario}.\n\n"
             "📌 **Aviso Importante:**\n"
             "Para garantir a melhor experiência e organização da agenda, cancelamentos ou reagendamentos "
-            "com menos de 24h de antecedência podem estar sujeitos às regras de retenção do estabelecimento.\n\n"
+            "com menos de 03h de antecedência podem estar sujeitos às regras de retenção do estabelecimento.\n\n"
             "Confira os detalhes e a localização aqui: {link_reagendamento}"
         )
     },
