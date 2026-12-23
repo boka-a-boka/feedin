@@ -174,12 +174,8 @@
 
         {# 1. HEADER DINÂMICO DE PERFIL COM HUB DE CONFIGURAÇÕES #}
         <div class="text-center mb-3">
-            <div class="avatar-upload-wrapper">
-                <div role="button"
-                     data-bs-toggle="offcanvas"
-                     data-bs-target="#offcanvasPerfilCliente"
-                     title="Abrir Central da Conta"
-                     class="avatar-trigger-area border border-2 border-white shadow-sm">
+            <div class="avatar-trigger-area border border-2 border-white shadow-sm"
+                     title="Sua foto de perfil">
 
                     {# Resolução limpa e direta consumindo a @property da Model #}
                     {% set foto_caminho = cliente.url_foto_perfil if (cliente and cliente.url_foto_perfil) else None %}
@@ -213,105 +209,56 @@
             </form>
         </div>
 
-        {# 2. OFFCANVAS UNIFICADO DA CENTRAL DA CONTA DO CLIENTE / RECURSOS #}
-        <div class="offcanvas offcanvas-bottom rounded-top-4 h-auto" tabindex="-1" id="offcanvasPerfilCliente" aria-labelledby="offcanvasPerfilClienteLabel" style="max-height: 85vh;">
-            <div class="offcanvas-header border-bottom py-3">
-                <h5 class="offcanvas-title fw-bold fs-6 d-flex align-items-center gap-2" id="offcanvasPerfilClienteLabel">
-                    <i class="bi bi-person-gear text-primary"></i> Minha Conta & Recursos
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-            </div>
-
-            <div class="offcanvas-body p-3 overflow-y-auto">
-                <div class="list-group list-group-flush d-flex flex-column gap-2">
-
-                    <!-- BLOCO 1: ACESSO RÁPIDO AO PERFIL E PREFERÊNCIAS -->
-                    <div class="d-flex flex-column gap-1 mb-2">
-                        <a href="{{ url_for('auth.editar_perfil', next_url=request.path) }}" class="list-group-item list-group-item-action d-flex align-items-center justify-content-between py-3 px-3 border-0 rounded-3 bg-light">
-                            <div class="d-flex align-items-center gap-3">
-                                <i class="bi bi-person-vcard fs-5 text-primary"></i>
-                                <div>
-                                    <strong class="d-block text-dark small" style="font-size: 0.85rem;">Editar Perfil</strong>
-                                    <small class="text-muted" style="font-size: 0.75rem;">Seus dados de contato, nascimento e identificação</small>
-                                </div>
-                            </div>
-                            <i class="bi bi-chevron-right text-muted small"></i>
-                        </a>
-
+        {# 2. MODAL DE RELATÓRIOS & COMPROVANTES (ESCALÁVEL PARA NOVOS RELATÓRIOS) #}
+        <div class="modal fade" id="modalRelatoriosComprovantes" tabindex="-1" aria-labelledby="modalRelatoriosComprovantesLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content border-0 rounded-4 shadow-lg overflow-hidden">
+                    <div class="modal-header border-bottom bg-light py-3 px-4">
+                        <h5 class="modal-title fw-bold fs-6 d-flex align-items-center gap-2 mb-0" id="modalRelatoriosComprovantesLabel">
+                            <i class="bi bi-file-earmark-bar-graph-fill text-warning"></i> Relatórios &amp; Comprovantes
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
                     </div>
-
-                    <!-- BLOCO 2: ACORDEON DE RECURSOS AVANÇADOS (Antiga Caixa de Ferramentas) -->
-                    <div class="accordion accordion-flush d-flex flex-column gap-2" id="accordionPerfilRecursos">
-
-                        <!-- GRUPO: CADASTROS & PERSONAS -->
-                        <div class="accordion-item border rounded-3 overflow-hidden">
-                            <h2 class="accordion-header" id="headingPerfilCadastros">
-                                <button class="accordion-button py-2.5 px-3 fw-bold text-dark bg-light collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#collapsePerfilCadastros" aria-expanded="false" aria-controls="collapsePerfilCadastros" style="font-size: 0.85rem;">
-                                    <i class="bi bi-folder-plus text-primary me-2 fs-6"></i> Cadastros & Personas
-                                </button>
-                            </h2>
-                            <div id="collapsePerfilCadastros" class="accordion-collapse collapse" aria-labelledby="headingPerfilCadastros" data-bs-parent="#accordionPerfilRecursos">
-                                <div class="accordion-body p-2 d-flex flex-column gap-1">
-                                    <a href="{{ url_for('agenda.listar_beneficiarios') }}" class="list-group-item list-group-item-action border-0 rounded-3 p-2 d-flex align-items-center justify-content-between hover-bg-light">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; min-width: 36px;">
-                                                <i class="bi bi-people-fill"></i>
-                                            </div>
-                                            <div>
-                                                <strong class="d-block text-dark small" style="font-size: 0.8rem;">Meus Beneficiários / Personas</strong>
-                                                <small class="text-muted d-block" style="font-size: 0.7rem;">Cadastrar dependentes, pets ou veículos</small>
-                                            </div>
-                                        </div>
-                                        <i class="bi bi-chevron-right text-muted small"></i>
-                                    </a>
+                    <div class="modal-body p-3">
+                        <p class="text-muted small mb-3 px-1">Selecione o relatório que deseja consultar:</p>
+                        <div class="list-group list-group-flush d-flex flex-column gap-2">
+                            <!-- Relatório 1: Meu Dashboard de Atendimentos -->
+                            <a href="{{ url_for('agenda.relatorio_dashboard_clientes') }}"
+                               class="list-group-item list-group-item-action border rounded-3 p-3 d-flex align-items-center justify-content-between bg-white shadow-sm">
+                                <div class="d-flex align-items-center gap-3">
+                                    <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style="width: 40px; height: 40px;">
+                                        <i class="bi bi-pie-chart-fill fs-5"></i>
+                                    </div>
+                                    <div>
+                                        <strong class="d-block text-dark" style="font-size: 0.85rem;">Meu Dashboard de Atendimentos</strong>
+                                        <small class="text-muted d-block" style="font-size: 0.72rem;">Extrato, custos e histórico de dependentes</small>
+                                    </div>
                                 </div>
-                            </div>
-                        </div>
+                                <i class="bi bi-chevron-right text-muted small"></i>
+                            </a>
 
-                        <!-- GRUPO: RELATÓRIOS & GESTÃO -->
-                        <div class="accordion-item border rounded-3 overflow-hidden">
-                            <h2 class="accordion-header" id="headingPerfilRelatorios">
-                                <button class="accordion-button collapsed py-2.5 px-3 fw-bold text-dark bg-light" type="button" data-bs-toggle="collapse" data-bs-target="#collapsePerfilRelatorios" aria-expanded="false" aria-controls="collapsePerfilRelatorios" style="font-size: 0.85rem;">
-                                    <i class="bi bi-file-earmark-bar-graph text-warning me-2 fs-6"></i> Relatórios & Comprovantes
-                                </button>
-                            </h2>
-                            <div id="collapsePerfilRelatorios" class="accordion-collapse collapse" aria-labelledby="headingPerfilRelatorios" data-bs-parent="#accordionPerfilRecursos">
-                                <div class="accordion-body p-2 d-flex flex-column gap-1">
-                                    <a href="{{ url_for('agenda.relatorio_dashboard_clientes') }}" class="list-group-item list-group-item-action border-0 rounded-3 p-2 d-flex align-items-center justify-content-between hover-bg-light">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <div class="bg-primary bg-opacity-10 text-primary rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; min-width: 36px;">
-                                                <i class="bi bi-pie-chart-fill"></i>
-                                            </div>
-                                            <div>
-                                                <strong class="d-block text-dark small" style="font-size: 0.8rem;">Meu Dashboard de Atendimentos</strong>
-                                                <small class="text-muted d-block" style="font-size: 0.7rem;">Extrato, custos e histórico de dependentes</small>
-                                            </div>
-                                        </div>
-                                        <i class="bi bi-chevron-right text-muted small"></i>
-                                    </a>
-
-                                    {% set eh_colaborador_ativo = colaborador_ativo or session.get('colaborador_ativo') or session.get('tem_contrato_ativo') or tem_permissao_relatorio or (current_user.is_authenticated and current_user.is_admin) %}
-                                    {% if eh_colaborador_ativo %}
-                                    <a href="{{ url_for('agenda.painel_indicadores_desempenho', empresa_id=empresa.id if (empresa is defined and empresa and empresa.id) else (empresa_id if (empresa_id is defined and empresa_id) else (empresa_ativa.id if (empresa_ativa is defined and empresa_ativa and empresa_ativa.id) else (session.get('local_id_atual') or session.get('empresa_id') or 0)))) }}"
-                                       class="list-group-item list-group-item-action border-0 rounded-3 p-2 d-flex align-items-center justify-content-between hover-bg-light border-top mt-1 pt-2">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <div class="bg-warning bg-opacity-10 text-warning rounded-circle d-flex align-items-center justify-content-center" style="width: 36px; height: 36px; min-width: 36px;">
-                                                <i class="bi bi-graph-up-arrow"></i>
-                                            </div>
-                                            <div>
-                                                <strong class="d-block text-dark small" style="font-size: 0.8rem;">Indicadores de Desempenho</strong>
-                                                <small class="text-muted d-block" style="font-size: 0.7rem;">Extrato profissional e produtividade</small>
-                                            </div>
-                                        </div>
-                                        <i class="bi bi-chevron-right text-muted small"></i>
-                                    </a>
-                                    {% endif %}
+                            <!-- Relatório 2: Indicadores de Desempenho (condicional) -->
+                            {% set eh_colaborador_ativo = colaborador_ativo or session.get('colaborador_ativo') or session.get('tem_contrato_ativo') or tem_permissao_relatorio or (current_user.is_authenticated and current_user.is_admin) %}
+                            {% if eh_colaborador_ativo %}
+                            <a href="{{ url_for('agenda.painel_indicadores_desempenho', empresa_id=empresa.id if (empresa is defined and empresa and empresa.id) else (empresa_id if (empresa_id is defined and empresa_id) else (empresa_ativa.id if (empresa_ativa is defined and empresa_ativa and empresa_ativa.id) else (session.get('local_id_atual') or session.get('empresa_id') or 0)))) }}"
+                               class="list-group-item list-group-item-action border rounded-3 p-3 d-flex align-items-center justify-content-between bg-white shadow-sm">
+                                <div class="d-flex align-items-center gap-3">
+                                    <div class="bg-warning bg-opacity-10 text-warning rounded-circle d-flex align-items-center justify-content-center flex-shrink-0" style="width: 40px; height: 40px;">
+                                        <i class="bi bi-graph-up-arrow fs-5"></i>
+                                    </div>
+                                    <div>
+                                        <strong class="d-block text-dark" style="font-size: 0.85rem;">Indicadores de Desempenho</strong>
+                                        <small class="text-muted d-block" style="font-size: 0.72rem;">Extrato profissional e produtividade</small>
+                                    </div>
                                 </div>
-                            </div>
+                                <i class="bi bi-chevron-right text-muted small"></i>
+                            </a>
+                            {% endif %}
                         </div>
-
                     </div>
-
+                    <div class="modal-footer border-0 bg-light py-2 px-4">
+                        <button type="button" class="btn btn-sm btn-secondary rounded-pill px-3" data-bs-dismiss="modal">Fechar</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -382,6 +329,52 @@
                     <div class="col-4 text-end">
                         <i class="bi bi-binoculars text-white-50 opacity-25" style="font-size: 3.2rem;"></i>
                     </div>
+                </div>
+            </div>
+        </div>
+
+        {# 5.5. ACESSO RÁPIDO: RECURSOS DA CONTA (SUBSTITUI O OFFCANVAS) #}
+        <div class="mb-4 pt-3 pb-3 border-top border-bottom border-secondary-subtle">
+            <div class="row g-2 text-center">
+                <!-- Botão 1: Editar Perfil (identidade + tom sóbrio fora do azul padrão) -->
+                <div class="col-4">
+                    <a href="{{ url_for('auth.editar_perfil', next_url=request.path) }}"
+                       class="btn btn-white bg-white border border-light-subtle shadow-sm rounded-3 w-100 h-100 py-2.5 px-1 d-flex flex-column align-items-center justify-content-center gap-1 text-decoration-none"
+                       title="Editar Perfil">
+                        <div class="rounded-circle d-flex align-items-center justify-content-center mb-0.5 position-relative"
+                             style="width: 38px; height: 38px; background-color: rgba(51, 65, 85, 0.10); color: #334155;">
+                            <i class="bi bi-person-vcard fs-5"></i>
+                            <i class="bi bi-pencil-fill position-absolute bottom-0 end-0 bg-white rounded-circle p-0.5 shadow-xs"
+                               style="font-size: 0.62rem; color: #0f766e; line-height: 1;"></i>
+                        </div>
+                        <span class="fw-semibold text-dark lh-sm" style="font-size: 0.72rem;">Editar Perfil</span>
+                    </a>
+                </div>
+
+                <!-- Botão 2: Cadastro & Personas (direto para agenda.listar_beneficiarios) -->
+                <div class="col-4">
+                    <a href="{{ url_for('agenda.listar_beneficiarios') }}"
+                       class="btn btn-white bg-white border border-light-subtle shadow-sm rounded-3 w-100 h-100 py-2.5 px-1 d-flex flex-column align-items-center justify-content-center gap-1 text-decoration-none"
+                       title="Cadastrar dependentes, pets ou veículos">
+                        <div class="bg-info bg-opacity-10 text-info rounded-circle d-flex align-items-center justify-content-center mb-0.5" style="width: 38px; height: 38px;">
+                            <i class="bi bi-people-fill fs-5"></i>
+                        </div>
+                        <span class="fw-semibold text-dark lh-sm" style="font-size: 0.72rem;">Cadastro &amp; Personas</span>
+                    </a>
+                </div>
+
+                <!-- Botão 3: Relatórios & Comprovantes (abre o modal com os relatórios disponíveis) -->
+                <div class="col-4">
+                    <button type="button"
+                            data-bs-toggle="modal"
+                            data-bs-target="#modalRelatoriosComprovantes"
+                            class="btn btn-white bg-white border border-light-subtle shadow-sm rounded-3 w-100 h-100 py-2.5 px-1 d-flex flex-column align-items-center justify-content-center gap-1"
+                            title="Relatórios & Comprovantes">
+                        <div class="bg-warning bg-opacity-10 text-warning rounded-circle d-flex align-items-center justify-content-center mb-0.5" style="width: 38px; height: 38px;">
+                            <i class="bi bi-file-earmark-bar-graph-fill fs-5"></i>
+                        </div>
+                        <span class="fw-semibold text-dark lh-sm" style="font-size: 0.72rem;">Relatórios</span>
+                    </button>
                 </div>
             </div>
         </div>
