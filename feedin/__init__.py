@@ -92,12 +92,17 @@ def create_app():
     app.config['MODO_PRODUCAO'] = is_production
     app.config['DATA_FIM_BETA'] = datetime(2026, 8, 5, tzinfo=timezone.utc)
 
-    # --- CONFIGURAÇÕES DE E-MAIL ---
-    app.config['MAIL_SERVER'] = 'smtp.gmail.com'
-    app.config['MAIL_PORT'] = 587
-    app.config['MAIL_USE_TLS'] = True
-    app.config['MAIL_USERNAME'] = 'portal.indicapira@gmail.com'
-    app.config['MAIL_PASSWORD'] = 'osqo ohef suzl nree'
+    # --- CONFIGURAÇÕES DE E-MAIL (ZOHO MAIL - GERAL) ---
+    app.config['MAIL_SERVER'] = os.getenv('MAIL_SERVER', 'smtp.zoho.com')
+    app.config['MAIL_PORT'] = int(os.getenv('MAIL_PORT', '465'))
+    app.config['MAIL_USE_SSL'] = os.getenv('MAIL_USE_SSL', 'true').lower() == 'true'
+    app.config['MAIL_USE_TLS'] = os.getenv('MAIL_USE_TLS', 'false').lower() == 'true'
+    app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME', 'atendimento@boka-a-boka.com.br')
+    app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD') or os.getenv('SMTP_PASS')
+    app.config['MAIL_DEFAULT_SENDER'] = (
+            os.getenv('MAIL_DEFAULT_SENDER')
+            or app.config['MAIL_USERNAME']
+    )
 
     # --- CONFIGURAÇÕES DE WHATSAPP ---
     app.config['WHATSAPP_PROVIDER'] = os.environ.get('WHATSAPP_PROVIDER', 'evolution')

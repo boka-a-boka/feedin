@@ -1276,68 +1276,185 @@ def preencher_ficha_colaborador(convite_id):
     )
 
 
+import hmac
+import smtplib
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from flask import render_template, redirect, url_for, request, flash, current_app
-from flask_login import login_required, current_user
+from flask_login import current_user
 from feedin import database, bcrypt
 from . import auth_bp
 from .models import ModCadastroCliente
+from .forms import RecuperarSenhaForm, RedefinirSenhaForm
 
 
-@auth_bp.route('/esqueci-senha', methods=['GET', 'POST'])  # <-- Ajustado para a rota correta do link do template
-def esqueci_senha():  # <-- O nome da função precisa ser 'esqueci_senha' para bater com o url_for('auth.esqueci_senha')
-    """
-    =============================================================================
-    ORQUESTRADOR AUTH: RECUPERAÇÃO / ALTERAÇÃO DE SENHA (Módulos Conexos)
-    =============================================================================
-    Centraliza a rotina de alteração/recuperação de senha para os clientes cadastrados
-    nos módulos conexos. Valida a senha atual via bcrypt no modelo unificado e
-    persiste o novo hash com segurança.
-    =============================================================================
-    """
-    # Se for uma requisição POST (veio do formulário de alteração)
-    if request.method == 'POST':
-        senha_atual = request.form.get('senha_atual')
-        nova_senha = request.form.get('nova_senha')
-        confirmacao = request.form.get('confirma_senha')
+def _serializer_recuperacao_senha():
+    secret = current_app.config['SECRET_KEY']
+    salt = current_app.config.get('SECURITY_PASSWORD_SALT', 'feedin-reset-senha')
+    return URLSafeTimedSerializer(secret_key=secret, salt=salt)
 
-        # Valida se o usuário está autenticado para alterar a senha logado
-        if not current_user.is_authenticated:
-            flash('Você precisa estar conectado para alterar sua senha.', 'warning')
-            return redirect(url_for('auth.login'))
 
-        # 1. Valida se a senha atual confere com o registro do cliente logado
-        if not bcrypt.check_password_hash(current_user.senha, senha_atual):
-            flash('A senha atual está incorreta.', 'danger')
-            return redirect(request.referrer or url_for('central_hub'))
+def _enviar_email_recuperacao(destinatario: str, link: str) -> None:
+    cfg = current_app.config
+    host = (cfg.get('MAIL_SERVER') or 'smtp.zoho.com').strip()
+    port = int(cfg.get('MAIL_PORT') or 465)
+    usuario = (cfg.get('MAIL_USERNAME') or 'atendimento@boka-a-boka.com.br').strip()
+    senha = cfg.get('MAIL_PASSWORD') or cfg.get('SMTP_PASS')
+    remetente = (cfg.get('MAIL_DEFAULT_SENDER') or usuario).strip()
 
-        # 2. Valida se as novas senhas coincidem
-        if nova_senha != confirmacao:
-            flash('As novas senhas não coincidem.', 'danger')
-            return redirect(request.referrer or url_for('central_hub'))
+    if not usuario or not senha:
+        raise RuntimeError(
+            "Configuração SMTP incompleta: MAIL_USERNAME ou MAIL_PASSWORD/SMTP_PASS ausente."
+        )
 
-        # 3. Validação do tamanho mínimo de segurança
-        if len(nova_senha) < 6:
-            flash('A nova senha deve ter pelo menos 6 caracteres.', 'danger')
-            return redirect(request.referrer or url_for('central_hub'))
+    msg = EmailMessage()
+    msg['Subject'] = 'FeedIn — Recuperação de senha'
+    msg['From'] = remetente
+    msg['To'] = destinatario.strip()
+    msg.set_content(
+        f'Recebemos uma solicitação para redefinir sua senha.\n\n'
+        f'Acesse o link (válido por 30 minutos):\n{link}\n\n'
+        f'Se você não solicitou, ignore este e-mail.'
+    )
 
-        # 4. Processo de salvamento do novo hash no banco de dados
+    use_ssl = bool(cfg.get('MAIL_USE_SSL', port == 465))
+    use_tls = bool(cfg.get('MAIL_USE_TLS', port == 587))
+
+    try:
+        if use_ssl:
+            with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
+                smtp.ehlo()
+                smtp.login(usuario, senha)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as smtp:
+                smtp.ehlo()
+                if use_tls:
+                    smtp.starttls()
+                    smtp.ehlo()
+                smtp.login(usuario, senha)
+                smtp.send_message(msg)
+    except smtplib.SMTPAuthenticationError as exc:
+        current_app.logger.error(
+            "[SMTP ZOHO] Falha de autenticação para %s em %s:%s (código %s)",
+            usuario,
+            host,
+            port,
+            getattr(exc, 'smtp_code', 'N/A'),
+        )
+        raise
+    except smtplib.SMTPException as exc:
+        current_app.logger.error(
+            "[SMTP ZOHO] Erro SMTP ao enviar para %s via %s:%s: %s",
+            destinatario,
+            host,
+            port,
+            exc,
+        )
+        raise
+
+
+@auth_bp.route('/esqueci-senha', methods=['GET', 'POST'])
+def esqueci_senha():
+    """Solicitação pública de recuperação de senha (sem exigir login)."""
+    form = RecuperarSenhaForm()
+    modulo = request.args.get('modulo') or request.form.get('modulo_slug') or request.form.get('modulo')
+    next_url = request.args.get('next_url') or request.form.get('next_url')
+
+    if form.validate_on_submit():
+        email = (form.email.data or '').strip().lower()
+        cliente = ModCadastroCliente.query.filter(
+            ModCadastroCliente.email.ilike(email)
+        ).first()
+
+        if cliente:
+            token = _serializer_recuperacao_senha().dumps({
+                'cliente_id': cliente.id,
+                'email': cliente.email.lower(),
+                'pwd_sig': _assinatura_senha(cliente.senha_hash),
+            })
+            link = url_for('auth.redefinir_senha', token=token, _external=True)
+
+            try:
+                _enviar_email_recuperacao(cliente.email, link)
+            except Exception as e:
+                current_app.logger.error(f"Falha ao enviar e-mail de recuperação via Zoho: {e}")
+                flash('Não foi possível enviar o e-mail agora. Tente novamente em instantes.', 'danger')
+                return render_template('auth/recuperar_senha.html', form=form)
+
+        flash('Se o e-mail estiver cadastrado, enviamos um link para redefinir sua senha.', 'info')
+        return redirect(url_for('auth.login', modulo=modulo, next_url=next_url))
+
+    return render_template('auth/recuperar_senha.html', form=form)
+
+
+@auth_bp.route('/redefinir-senha/<token>', methods=['GET', 'POST'])
+def redefinir_senha(token):
+    """Consome o link enviado pelo Zoho, valida o token de uso único e grava a nova senha."""
+    serializer = _serializer_recuperacao_senha()
+    try:
+        dados = serializer.loads(token, max_age=1800)  # 30 minutos
+    except SignatureExpired:
+        flash('Este link de redefinição expirou. Solicite um novo.', 'warning')
+        return redirect(url_for('auth.esqueci_senha'))
+    except BadSignature:
+        flash('Link de redefinição inválido.', 'danger')
+        return redirect(url_for('auth.esqueci_senha'))
+
+    cliente = ModCadastroCliente.query.get(dados.get('cliente_id'))
+    if not cliente or (cliente.email or '').lower() != dados.get('email'):
+        flash('Conta não encontrada para redefinição.', 'danger')
+        return redirect(url_for('auth.esqueci_senha'))
+
+    pwd_sig_token = dados.get('pwd_sig') or ''
+    pwd_sig_atual = _assinatura_senha(cliente.senha_hash)
+    if not pwd_sig_token or not hmac.compare_digest(pwd_sig_token, pwd_sig_atual):
+        flash('Este link de redefinição já foi utilizado ou não é mais válido. Solicite um novo.', 'warning')
+        return redirect(url_for('auth.esqueci_senha'))
+
+    form = RedefinirSenhaForm()
+
+    if form.validate_on_submit():
+        nova_senha = form.nova_senha.data
         try:
-            hashed_password = bcrypt.generate_password_hash(nova_senha).decode('utf-8')
-            current_user.senha = hashed_password
+            cliente.senha_hash = _gerar_hash_senha(nova_senha)
             database.session.commit()
-            flash('Sua senha foi atualizada com sucesso!', 'success')
+
+            # Conferência de compatibilidade com o mesmo helper usado no login
+            if not validar_hash_senha(cliente, nova_senha):
+                current_app.logger.warning(
+                    "[AUTH] Hash recém-gravado não validou com validar_hash_senha para cliente_id=%s",
+                    cliente.id,
+                )
+
+            if current_user.is_authenticated and current_user.id == cliente.id:
+                flash('Senha redefinida com sucesso!', 'success')
+            else:
+                flash('Senha redefinida com sucesso! Faça login com a nova senha.', 'success')
+            return redirect(url_for('auth.login'))
         except Exception as e:
             database.session.rollback()
-            current_app.logger.error(f"Erro ao atualizar senha no orquestrador auth: {e}")
-            flash('Erro interno ao atualizar a senha.', 'danger')
+            current_app.logger.error(f"Erro ao redefinir senha via token: {e}")
+            flash('Erro interno ao redefinir a senha.', 'danger')
+    elif request.method == 'POST':
+        for _, erros in form.errors.items():
+            for erro in erros:
+                flash(erro, 'danger')
 
-        return redirect(request.referrer or url_for('central_hub'))
+    return render_template('auth/redefinir_senha.html', form=form, token=token)
 
-    # Se for GET, renderiza a tela de solicitação/recuperação de senha
-    return render_template('auth/esqueci_senha.html')
+import hashlib
 
-    def _resposta_pos_login(destino_url):
-        resp = make_response(redirect(destino_url))
-        if modulo_slug == 'agenda':
-            aplicar_cookie_agenda_habilitado(resp)
-        return resp
+
+def _assinatura_senha(senha_hash) -> str:
+    if not senha_hash:
+        return ''
+    raw = senha_hash.encode('utf-8') if isinstance(senha_hash, str) else bytes(senha_hash)
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+def _gerar_hash_senha(nova_senha: str):
+    """Espelha o formato esperado por validar_hash_senha em ModCadastroCliente.senha."""
+    hash_gerado = bcrypt.generate_password_hash(nova_senha)
+    # Se a coluna/helper no seu auth/routes.py gravar string UTF-8, mantenha .decode('utf-8').
+    # Se o banco/modelo usar LargeBinary/bytes e validar_hash_senha esperar bytes, remova o decode.
+    return hash_gerado.decode('utf-8') if isinstance(hash_gerado, bytes) else hash_gerado
