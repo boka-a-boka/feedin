@@ -578,5 +578,98 @@
             </div>
         </div>
     </section>
+<!-- ECOSSISTEMA / MAPA HIERÁRQUICO -->
+    <section id="ecossistema" class="py-5 position-relative">
+        <div class="container">
+            <div class="glass-panel-pira p-4 p-lg-5">
+                <div class="text-center mb-4 mx-auto" style="max-width: 780px;">
+                    <span class="badge rounded-pill px-3 py-2 mb-3 text-uppercase"
+                          style="background: rgba(45, 212, 191, 0.12); color: var(--neon-mint); border: 1px solid rgba(45, 212, 191, 0.3); font-size: 0.72rem; letter-spacing: 1px;">
+                        Entenda a arquitetura antes de ativar
+                    </span>
+                    <h2 class="display-6 fw-bold text-white mb-2">
+                        Como o Universo FeedIn se conecta
+                    </h2>
+                    <p class="mb-0" style="color: var(--text-muted-pira);">
+                        Para acessar o <strong class="text-white">Módulo Agenda</strong> (e garantir acesso prioritário às novidades de 2027), tudo segue uma ordem simples: primeiro você registra seu <strong class="text-white">Local no Grafo Social</strong>, depois configura o <strong class="text-white">Módulo Empresa</strong>.
+                    </p>
+                </div>
+
+                <!-- Container da Imagem com Zoom ao Clicar -->
+                <div class="position-relative rounded-4 overflow-hidden mx-auto"
+                     style="max-width: 1020px; border: 1px solid rgba(45, 212, 191, 0.28); cursor: zoom-in; background: rgba(11, 19, 41, 0.85);"
+                     data-bs-toggle="modal" data-bs-target="#mapaEcossistemaModal">
+                    <img src="{{ url_for('static', filename='img/universo-feedin-mapa.jpg') }}"
+                         alt="Mapa hierárquico do Universo FeedIn: Grafo Social (Core) no topo, Módulo Empresa no centro, Módulo Agenda ativo e módulos previstos para 2027 (Eventos e Comercial) ao lado."
+                         class="img-fluid w-100 d-block"
+                         loading="lazy">
+                    <div class="d-flex justify-content-between align-items-center px-3 py-2 small"
+                         style="background: rgba(11, 19, 41, 0.92); color: var(--text-muted-pira); border-top: 1px solid rgba(255,255,255,0.08);">
+                        <span>
+                            <i class="bi bi-zoom-in me-1" style="color: var(--neon-mint);"></i>
+                            Toque ou clique na imagem para ampliar em tela cheia
+                        </span>
+                        <span class="d-none d-sm-inline" style="color: var(--neon-mint); font-weight: 600;">
+                            Grafo Social → Empresa → Agenda + Novidades 2027
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Legenda rápida de reforço abaixo da imagem -->
+                <div class="row g-3 mt-4 text-start">
+                    <div class="col-md-4">
+                        <div class="p-3 rounded-3 h-100" style="background: rgba(11, 19, 41, 0.55); border: 1px solid rgba(255,255,255,0.06);">
+                            <span class="ui-pill mb-2">1º Grafo Social (Core)</span>
+                            <p class="small mb-0" style="color: var(--text-muted-pira);">
+                                É onde tudo começa. Seu negócio nasce como um local real na rede, conectando histórias, interesses e clientes.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="p-3 rounded-3 h-100" style="background: rgba(11, 19, 41, 0.55); border: 1px solid rgba(255,255,255,0.06);">
+                            <span class="ui-pill mb-2">2º Módulo Empresa</span>
+                            <p class="small mb-0" style="color: var(--text-muted-pira);">
+                                Com o local reivindicado (Claim), você configura sua vitrine profissional e destrava os módulos de gestão.
+                            </p>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="p-3 rounded-3 h-100" style="background: rgba(45, 212, 191, 0.08); border: 1px solid rgba(45, 212, 191, 0.25);">
+                            <span class="ui-pill mb-2">3º Agenda + Futuro</span>
+                            <p class="small mb-0" style="color: #cbd5e1;">
+                                A <strong class="text-white">Agenda</strong> já está ativa hoje. Em 2027 chegam <strong class="text-white">Eventos</strong> e <strong class="text-white">Comercial</strong> no mesmo ecossistema.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Ponte direta para o passo a passo -->
+                <div class="text-center mt-4 pt-2">
+                    <a href="#como-comecar" class="btn btn-neon-mint px-4 py-2 rounded-3">
+                        Entendi! Quero ver o passo a passo para ativar <i class="bi bi-arrow-down-short ms-1"></i>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Modal de Zoom do Mapa (Bootstrap 5) -->
+    <div class="modal fade" id="mapaEcossistemaModal" tabindex="-1" aria-labelledby="mapaEcossistemaModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-content" style="background: #0b1329; border: 1px solid rgba(45, 212, 191, 0.35); border-radius: 1rem;">
+                <div class="modal-header border-0 pb-2">
+                    <h5 class="modal-title text-white fw-bold" id="mapaEcossistemaModalLabel">
+                        Universo FeedIn — Mapa Hierárquico e Ecossistema
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                </div>
+                <div class="modal-body pt-0">
+                    <img src="{{ url_for('static', filename='img/universo-feedin-mapa.jpg') }}"
+                         alt="Mapa hierárquico do Universo FeedIn ampliado"
+                         class="img-fluid w-100 rounded-3">
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}
